@@ -184,19 +184,24 @@ abbrev pub {name}-step : (depth : ℕ) → types.{name} → Field → Option typ
 {self.step(message)}
 """
 
-    def copies(self):
-        """What the specs name of each copy."""
-        names = []
+    def all_copies(self):
+        """Each field whose type has a copy in its ring, and that copy."""
         for message in self.library.own:
             ring = [it for it in self.library.own if it in message.ring]
             for field in message.fields:
                 copy = self.copy(message, field, ring) if ring else None
                 if copy:
-                    one = copy.endswith("-option")
-                    its = [copy] + [f"{copy}-{end}" for end in ("none some" if one else "nil cons").split() + ["view", "back"]]
-                    if field.shape == "map":
-                        its.append(copy.removesuffix("-list") + "-make")
-                    names += [name for name in its if name not in names]
+                    yield message, field, copy
+
+    def copies(self):
+        """What the specs name of each copy."""
+        names = []
+        for _, field, copy in self.all_copies():
+            one = copy.endswith("-option")
+            its = [copy] + [f"{copy}-{end}" for end in ("none some" if one else "nil cons").split() + ["view", "back"]]
+            if field.shape == "map":
+                its.append(copy.removesuffix("-list") + "-make")
+            names += [name for name in its if name not in names]
         return names
 
     # ---- Messages that hold themselves

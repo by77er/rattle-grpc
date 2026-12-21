@@ -3,6 +3,7 @@ pub mod Fields
 pub mod Messages
 pub mod Pairs
 pub mod Readings
+pub mod Rounds
 pub mod Scalars
 pub mod Shapes
 pub mod Varints

@@ -1,0 +1,47 @@
+-- That what was read and what is left are all of the bytes, so a field's `raw` is just what came.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Field, Value, field_in, group_after, tag_in, value_in
+from Rattle.protobuf.specs.Lemmas.Fields use group-shorter, tag-shorter, value-shorter, varint-shorter
+from Rattle.protobuf.specs.Varints use varint_in
+from RattleGenerated.Prelude use None, Option, Some, drop, length, take, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop-drop, drop_of_length-le, length-drop, take-append-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub IsEnd : (rest from : List ℕ) → Type 0
+IsEnd rest from = (drop (length from - length rest) from ≡ rest) × (length rest ≤ length from)
+
+pub ends : {a b c : List ℕ} → IsEnd a b → IsEnd b c → IsEnd a c
+ends {a} {b} {c} (one, less) (two, fewer) =
+    let sizes : length c - length a ≡ (length c - length b) + (length b - length a) = omega in
+    (ap (λ n. drop n c) sizes ∙ sym (drop-drop (length b - length a) (length c - length b) c)
+      ∙ ap (drop (length b - length a)) two ∙ one, omega)
+
+pub ends-drop : (count : ℕ) (from : List ℕ) → IsEnd (drop count from) from
+ends-drop count from = grind (length-drop count from, drop_of_length-le from {i = count}, drop_of_length-le from {i = length from})
+
+pub varint-end : (left : ℕ) (from : List ℕ) (value : ℕ) (rest : List ℕ)
+    → varint_in left from ≡ Some (value, rest) → IsEnd rest from
+unfolding varint_in
+varint-end zero from value rest is = grind only is
+varint-end (suc left) from value rest is = grind (varint-end left (drop 1 from), ends-drop 1 from, ends {b = drop 1 from})
+
+pub tag-end : (from : List ℕ) (number kind : ℕ) (rest : List ℕ) → tag_in from ≡ Some (number, kind, rest) → IsEnd rest from
+unfolding tag_in
+tag-end from number kind rest is = grind (varint-end 10 from)
+
+pub value-end : (kind : ℕ) (from : List ℕ) (value : Value) (rest : List ℕ) → value_in kind from ≡ Some (value, rest) → IsEnd rest from
+unfolding value_in
+value-end kind from value rest is = grind (varint-end 10 from, ends-drop, ends)
+
+pub group-end : (fuel depth number : ℕ) (from rest : List ℕ) → group_after fuel depth number from ≡ Some rest → IsEnd rest from
+unfolding group_after
+group-end zero depth number from rest is = grind only is
+group-end (suc fuel) depth number from rest is = grind (group-end fuel, tag-end from, value-end, ends)
+
+-- A field's own bytes and those after it are all that there were.
+pub field-whole : (depth : ℕ) (from : List ℕ) (field : Field) (rest : List ℕ)
+    → field_in depth from ≡ Some (field, rest) → field.raw ++ rest ≡ from
+unfolding field_in
+field-whole depth from field rest is =
+    grind (tag-end from, group-end, value-end, ends, take-append-drop (length from - length rest) from)

@@ -1,0 +1,94 @@
+-- That each scalar type's values come back from the wire, if they fit the type.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Value
+from Rattle.protobuf.specs.Rounds use
+    Returns, fit_bool, fit_bytes, fit_double, fit_fixed32, fit_fixed64, fit_float, fit_int32, fit_int64, fit_sfixed32,
+    fit_sfixed64, fit_sint32, fit_sint64, fit_string, fit_uint32, fit_uint64
+from Rattle.protobuf.specs.Scalars use
+    is_zero, no_double, no_float, of_bool, of_bytes, of_double, of_fixed32, of_fixed64, of_float, of_int32, of_int64, of_sfixed32, of_sfixed64,
+    of_sint32, of_sint64, of_string, of_uint32, of_uint64, out_double, out_float, to_bool, to_bytes, to_double, to_fixed32, to_fixed64, to_float,
+    to_int32, to_int64, to_sfixed32, to_sfixed64, to_sint32, to_sint64, to_string, to_uint32, to_uint64
+from RattleGenerated.Prelude use Bool, false, length, true, ℕ, ℤ, ◌≡◌
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, binary32, binary64
+from RattleIntegers.Integer use negsuc, pos
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits, to_bits-lt
+from native.Bool use eqb
+from std.Bool use not
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub int32-again : (x : ℤ) → fit_int32 x → Returns of_int32 to_int32 x
+int32-again (pos n) fits = grind
+int32-again (negsuc n) fits = grind
+
+pub int64-again : (x : ℤ) → fit_int64 x → Returns of_int64 to_int64 x
+int64-again (pos n) fits = grind
+int64-again (negsuc n) fits = grind
+
+pub uint32-again : (x : ℕ) → fit_uint32 x → Returns of_uint32 to_uint32 x
+uint32-again x fits = grind
+
+pub uint64-again : (x : ℕ) → fit_uint64 x → Returns of_uint64 to_uint64 x
+uint64-again x fits = grind
+
+pub sint32-again : (x : ℤ) → fit_sint32 x → Returns of_sint32 to_sint32 x
+sint32-again (pos n) fits = grind
+sint32-again (negsuc n) fits = grind
+
+pub sint64-again : (x : ℤ) → fit_sint64 x → Returns of_sint64 to_sint64 x
+sint64-again (pos n) fits = grind
+sint64-again (negsuc n) fits = grind
+
+pub bool-again : (x : Bool) → fit_bool x → Returns of_bool to_bool x
+bool-again true _ = grind
+bool-again false _ = grind
+
+pub fixed32-again : (x : ℕ) → fit_fixed32 x → Returns of_fixed32 to_fixed32 x
+fixed32-again x fits = (fits, refl)
+
+pub fixed64-again : (x : ℕ) → fit_fixed64 x → Returns of_fixed64 to_fixed64 x
+fixed64-again x fits = (fits, refl)
+
+pub sfixed32-again : (x : ℤ) → fit_sfixed32 x → Returns of_sfixed32 to_sfixed32 x
+sfixed32-again (pos n) fits = grind
+sfixed32-again (negsuc n) fits = grind
+
+pub sfixed64-again : (x : ℤ) → fit_sfixed64 x → Returns of_sfixed64 to_sfixed64 x
+sfixed64-again (pos n) fits = grind
+sfixed64-again (negsuc n) fits = grind
+
+pub float-again : (x : Float) → fit_float x → Returns of_float to_float x
+float-again x fits = grind (of_bits-to_bits binary32 x, to_bits-lt binary32 x)
+
+pub double-again : (x : Float) → fit_double x → Returns of_double to_double x
+double-again x fits = grind (of_bits-to_bits binary64 x, to_bits-lt binary64 x)
+
+pub string-again : (x : List ℕ) → fit_string x → Returns of_string to_string x
+string-again x fits = grind
+
+pub bytes-again : (x : List ℕ) → fit_bytes x → Returns of_bytes to_bytes x
+bytes-again x fits = (fits, refl)
+
+-- What is left out is the blank value.
+
+pub blank_int : (x : ℤ) → is_zero x ≡ true → x ≡ pos 0
+blank_int (pos n) is = grind
+blank_int (negsuc n) is = grind only is
+
+pub blank_nat : (x : ℕ) → eqb x 0 ≡ true → x ≡ 0
+blank_nat x is = grind
+
+pub blank_bool : (x : Bool) → not x ≡ true → x ≡ false
+blank_bool true is = grind only is
+blank_bool false is = refl
+
+pub blank_list : (x : List ℕ) → eqb (length x) 0 ≡ true → x ≡ []
+blank_list [] is = refl
+blank_list (_ ∷ _) is = grind only is
+
+pub blank_float : (x : Float) → fit_float x → out_float x ≡ true → x ≡ no_float
+blank_float x fits is = sym (of_bits-to_bits binary32 x fits) ∙ ap (of_bits binary32) (blank_nat (to_bits binary32 x) is)
+
+pub blank_double : (x : Float) → fit_double x → out_double x ≡ true → x ≡ no_double
+blank_double x fits is = sym (of_bits-to_bits binary64 x fits) ∙ ap (of_bits binary64) (blank_nat (to_bits binary64 x) is)

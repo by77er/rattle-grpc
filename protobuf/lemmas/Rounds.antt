@@ -1,0 +1,194 @@
+-- That fields which are written one after the other are taken in one by one, and the shapes that they take.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Field, Item, Value, bytes, field_in, fixed32, fixed64, group, kind_of, payload, record_of, records, value_in, varint
+from Rattle.protobuf.specs.Lemmas.Again use field-again, value-again
+from Rattle.protobuf.specs.Lemmas.Ends use field-whole
+from Rattle.protobuf.specs.Lemmas.Fields use value-less
+from Rattle.protobuf.specs.Lemmas.Messages use field-shorter, merged-once, onward
+from Rattle.protobuf.specs.Lemmas.Shapes use run-once, run_onward
+from Rattle.protobuf.specs.Messages use as_reading, merged, merged_next, merged_on, nested
+from Rattle.protobuf.specs.Pairs use of_pair, pair_step, to_pair
+from Rattle.protobuf.specs.Readings use Reading, item, mapped, settled
+from Rattle.protobuf.specs.Rounds use AllFit, Each, Fits, Inside, IsNumber, Perhaps, Returns, Strange, strange_on, taken, written
+use Rattle.protobuf.specs.Shapes as shapes
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, length, true, ⊤, ℕ, ◌<◌, ◌^◌, ◌≡◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {M : Type 0} (step : M → Field → Option M) (depth : ℕ) where
+  -- Fields that take `old` to `new`.
+  abbrev pub Goes : (old : M) → List Item → (new : M) → Type 0
+  Goes old items new = AllFit items × (taken step old items ≡ Some new)
+
+  first_field : (message : M) (number : ℕ) (value : Value) (rest : List ℕ) → IsNumber number → Fits value
+      → onward step depth message (record_of number value ++ rest)
+        ≡ merged_next (λ it. onward step depth it rest) (step message (written number value))
+  first_field message number value rest is fits =
+      grind (merged-once step depth message (record_of number value ++ rest), field-again depth number value rest is fits,
+          field-shorter depth (record_of number value ++ rest))
+
+  go_on : (found : Option M) (items : List Item) (new : M) (rest : List ℕ)
+      → ((it : M) → taken step it items ≡ Some new → onward step depth it (records items ++ rest) ≡ onward step depth new rest)
+      → merged_next (λ it. taken step it items) found ≡ Some new
+      → merged_next (λ it. onward step depth it (records items ++ rest)) found ≡ onward step depth new rest
+  go_on None items new rest next is = grind only is
+  go_on (Some it) items new rest next is = next it is
+
+  pub goes : (items : List Item) (old new : M) (rest : List ℕ) → Goes old items new
+      → onward step depth old (records items ++ rest) ≡ onward step depth new rest
+  goes [] old new rest (_, is) = grind only is
+  goes ((number, value) ∷ items) old new rest ((is_number, fits, others), is) =
+      ap (onward step depth old) (append_assoc (record_of number value) (records items) rest)
+      ∙ first_field old number value (records items ++ rest) is_number fits
+      ∙ go_on (step old (written number value)) items new rest (λ it known. goes items it new rest (others, known)) is
+
+  strange_step : (known : ℕ → Bool) (fuel : ℕ) (with : List ℕ → M) (from : List ℕ) (found : Option (Field × List ℕ))
+      → ((kept : List ℕ) (field : Field) → known field.number ≡ false → step (with kept) field ≡ Some (with (kept ++ field.raw)))
+      → ((kept rest : List ℕ) → Strange known depth fuel rest → merged step depth fuel (with kept) rest ≡ Some (with (kept ++ rest)))
+      → (kept : List ℕ) → field_in depth from ≡ found → strange_on known (Strange known depth fuel) found
+      → merged_on step (merged step depth fuel) (with kept) found ≡ Some (with (kept ++ from))
+  strange_step known fuel with from None keeps next kept is strange = absurd strange
+  strange_step known fuel with from (Some (field, rest)) keeps next kept is (unknown, strange) =
+      ap (merged_next (λ it. merged step depth fuel it rest)) (keeps kept field unknown)
+      ∙ next (kept ++ field.raw) rest strange
+      ∙ ap (λ its. Some (with its)) (append_assoc kept field.raw rest ∙ ap (λ its. kept ++ its) (field-whole depth from field rest is))
+
+  -- Unknown fields are kept byte for byte.
+  pub keeps_strange : (known : ℕ → Bool) (with : List ℕ → M)
+      → ((kept : List ℕ) (field : Field) → known field.number ≡ false → step (with kept) field ≡ Some (with (kept ++ field.raw)))
+      → (fuel : ℕ) (kept from : List ℕ) → Strange known depth fuel from
+      → merged step depth fuel (with kept) from ≡ Some (with (kept ++ from))
+  unfolding merged Strange
+  keeps_strange known with keeps zero kept [] strange = grind (append-nil kept)
+  keeps_strange known with keeps zero kept (first ∷ from) strange = absurd omega
+  keeps_strange known with keeps (suc fuel) kept [] strange = ap (λ its. Some (with its)) (sym (append-nil kept))
+  keeps_strange known with keeps (suc fuel) kept (first ∷ from) strange =
+      let some_left : eqb (length (first ∷ from)) 0 ≡ false = grind in
+      let next = strange_on known (Strange known depth fuel) (field_in depth (first ∷ from)) in
+      ap (λ b. cond b (Some (with kept)) (merged_on step (merged step depth fuel) (with kept) (field_in depth (first ∷ from)))) some_left
+      ∙ strange_step known fuel with (first ∷ from) (field_in depth (first ∷ from)) keeps (keeps_strange known with keeps fuel) kept refl
+          (subst (λ b. cond b ⊤ next) some_left strange)
+
+-- What a shape's items do, where `with` puts a new state of the field in a message, and `Puts` is what the message's step says.
+mod _ {M S : Type 0} (step : M → Field → Option M) (number : ℕ) (is_number : IsNumber number) (with : S → M) where
+  abbrev pub Puts : (S → Value → Reading S) → Type 0
+  Puts reads = (now new : S) (value : Value) → reads now value ≡ item new → step (with now) (written number value) ≡ Some (with new)
+
+  pub goes-one : (reads : S → Value → Reading S) → Puts reads → (now new : S) (value : Value)
+      → Fits value → reads now value ≡ item new
+      → AllFit [ (number, value) ] × (taken step (with now) [ (number, value) ] ≡ Some (with new))
+  goes-one reads puts now new value fits is =
+      ((is_number, fits, tt), ap (merged_next (λ it. Some it)) (puts now new value is))
+
+mod _ {M A : Type 0} (step : M → Field → Option M) (number : ℕ) (is_number : IsNumber number)
+    (value_of : A → Value) (blank : A) (read : A → Value → Reading A) where
+  single_at : (left : Bool) (left_out : A → Bool) (with : A → M) → Puts step number is_number with (λ _. read blank)
+      → (it : A) → Returns value_of (read blank) it → (left_out it ≡ true → it ≡ blank) → left_out it ≡ left
+      → AllFit (cond left [] (shapes.one value_of number it))
+        × (taken step (with blank) (cond left [] (shapes.one value_of number it)) ≡ Some (with it))
+  single_at true left_out with puts it _ out is = (tt, ap (λ now. Some (with now)) (sym (out is)))
+  single_at false left_out with puts it (fits, is) out _ =
+      goes-one step number is_number with (λ _. read blank) puts blank it (value_of it) fits is
+
+  pub goes-single : (left_out : A → Bool) (with : A → M) → Puts step number is_number with (λ _. read blank)
+      → (it : A) → Returns value_of (read blank) it → (left_out it ≡ true → it ≡ blank)
+      → AllFit (shapes.single value_of left_out number it)
+        × (taken step (with blank) (shapes.single value_of left_out number it) ≡ Some (with it))
+  goes-single left_out with puts it (fits, is) out =
+      single_at (left_out it) left_out with puts it (fits, is) out refl
+
+  pub goes-maybe : (with : Option A → M) → Puts step number is_number with (shapes.read_maybe blank read)
+      → (it : Option A) → Perhaps (Returns value_of (read blank)) it
+      → AllFit (shapes.maybe value_of number it) × (taken step (with None) (shapes.maybe value_of number it) ≡ Some (with it))
+  goes-maybe with puts None _ = (tt, refl)
+  goes-maybe with puts (Some it) (fits, is) =
+      goes-one step number is_number with (shapes.read_maybe blank read) puts None (Some it) (value_of it) fits (ap (mapped Some) is)
+
+  -- `reads` may be `read_list` or `read_packed`, which are the same for one item.
+  abbrev pub ReadsOne : (List A → Value → Reading (List A)) → Type 0
+  ReadsOne reads = (now : List A) (it : A) → reads now (value_of it) ≡ shapes.read_list blank read now (value_of it)
+
+  list_from : (with : List A → M) (reads : List A → Value → Reading (List A)) → Puts step number is_number with reads
+      → ReadsOne reads → (front its : List A) → Each (Returns value_of (read blank)) its
+      → AllFit (shapes.list value_of number its)
+        × (taken step (with front) (shapes.list value_of number its) ≡ Some (with (front ++ its)))
+  list_from with reads puts same front [] _ = (tt, ap (λ its. Some (with its)) (sym (append-nil front)))
+  list_from with reads puts same front (it ∷ rest) ((fits, is), others) =
+      let (all_fit, goes_so) = list_from with reads puts same (front ++ [ it ]) rest others in
+      ((is_number, fits, all_fit),
+        ap (merged_next (λ now. taken step now (shapes.list value_of number rest)))
+          (puts front (front ++ [ it ]) (value_of it) (same front it ∙ ap (mapped (λ new. front ++ [ new ])) is))
+        ∙ goes_so ∙ ap (λ its. Some (with its)) (append_assoc front [ it ] rest))
+
+  pub goes-list : (with : List A → M) (reads : List A → Value → Reading (List A)) → Puts step number is_number with reads
+      → ReadsOne reads → (its : List A) → Each (Returns value_of (read blank)) its
+      → AllFit (shapes.list value_of number its) × (taken step (with []) (shapes.list value_of number its) ≡ Some (with its))
+  goes-list with reads puts same its fits = list_from with reads puts same [] its fits
+
+  mod _ (kind : ℕ) (of_kind : (it : A) → kind_of (value_of it) ≡ kind) where
+    first_in_run : (it : A) (rest : List ℕ) → Returns value_of (read blank) it
+        → value_in kind (payload (value_of it) ++ rest) ≡ Some (value_of it, rest)
+    first_in_run it rest (fits, _) = ap (λ k. value_in k (payload (value_of it) ++ rest)) (sym (of_kind it)) ∙ value-again (value_of it) rest fits
+
+    run-again : (front its : List A) → Each (Returns value_of (read blank)) its
+        → run_onward kind (read blank) front (shapes.run value_of its) ≡ item (front ++ its)
+    run-again front [] _ = run-once kind (read blank) front [] ∙ ap item (sym (append-nil front))
+    run-again front (it ∷ rest) (returns, others) =
+        grind (run-once kind (read blank) front (payload (value_of it) ++ shapes.run value_of rest),
+            first_in_run it (shapes.run value_of rest) returns,
+            value-less kind (payload (value_of it) ++ shapes.run value_of rest),
+            run-again (front ++ [ it ]) rest others, append_assoc front [ it ] rest)
+
+    pub goes-packed : (with : List A → M) → Puts step number is_number with (shapes.read_packed kind blank read)
+        → (its : List A) → Each (Returns value_of (read blank)) its → length (shapes.run value_of its) < 2 ^ 64
+        → AllFit (shapes.packed value_of number its) × (taken step (with []) (shapes.packed value_of number its) ≡ Some (with its))
+    goes-packed with puts [] _ _ = (tt, refl)
+    goes-packed with puts (it ∷ rest) fits size =
+        goes-one step number is_number with (shapes.read_packed kind blank read) puts [] (it ∷ rest)
+          (bytes (shapes.run value_of (it ∷ rest))) size (run-again [] (it ∷ rest) fits)
+
+pub each : {A : Type 0} {P Q : A → Type 0} → ((it : A) → P it → Q it) → (its : List A) → Each P its → Each Q its
+each law [] _ = tt
+each law (it ∷ rest) (first, others) = (law it first, each law rest others)
+
+pub perhaps : {A : Type 0} {P Q : A → Type 0} → ((it : A) → P it → Q it) → (its : Option A) → Perhaps P its → Perhaps Q its
+perhaps law None _ = tt
+perhaps law (Some it) fits = law it fits
+
+-- The other fields of a message are passed over, one by one.
+pub passes : {A : Type 0} {b rest : Bool} {x y z : A} → cond b true rest ≡ false → (rest ≡ false → y ≡ z) → cond b x y ≡ z
+passes {b = true} is next = grind only is
+passes {b = false} is next = next is
+
+mod _ {A B : Type 0} (key_of : A → Value) (value_of : B → Value) (blank_key : A) (blank : B)
+    (read_key : A → Value → Reading A) (read : B → Value → Reading B) (depth : ℕ) where
+  abbrev pub PairFits : (A → Type 0) → (B → Type 0) → A × B → Type 0
+  PairFits FitKey Fit (key, it) = FitKey key × Fit it × (length (records [ (1, key_of key), (2, value_of it) ]) < 2 ^ 64)
+
+  pub pair-again : (key : A) (it : B) → Returns key_of (read_key blank_key) key → Returns value_of (read blank) it
+      → length (records [ (1, key_of key), (2, value_of it) ]) < 2 ^ 64
+      → Returns (of_pair key_of value_of) (to_pair depth read_key read (blank_key, blank)) (key, it)
+  pair-again key it (key_fits, key_is) (fits, is) size =
+      let step = pair_step read_key read in
+      let items = [ (1, key_of key), (2, value_of it) ] in
+      let first : step (blank_key, blank) (written 1 (key_of key)) ≡ Some (key, blank)
+          = ap (settled (blank_key, blank) (λ new. (new, blank))) key_is in
+      let second : step (key, blank) (written 2 (value_of it)) ≡ Some (key, it)
+          = ap (settled (key, blank) (λ new. (key, new))) is in
+      let both : taken step (blank_key, blank) items ≡ Some (key, it)
+          = ap (merged_next (λ now. taken step now [ (2, value_of it) ])) first ∙ ap (merged_next (λ now. Some now)) second in
+      let all : AllFit items = ((omega, omega), key_fits, ((omega, omega), fits, tt)) in
+      let from = records items in
+      let so : onward step depth (blank_key, blank) from ≡ Some (key, it)
+          = ap (onward step depth (blank_key, blank)) (sym (append-nil from))
+            ∙ goes step depth items (blank_key, blank) (key, it) [] (all, both) ∙ merged-once step depth (key, it) [] in
+      (size, ap as_reading so)
+
+mod _ {M : Type 0} (step : ℕ → M → Field → Option M) (empty : M) (wire : M → List ℕ) (Fit : ℕ → M → Type 0)
+    (again : (depth : ℕ) (it : M) → Fit depth it → onward (step depth) depth empty (wire it) ≡ Some it) where
+  pub nested-again : (depth : ℕ) (it : M) → Inside Fit wire depth it
+      → Returns (λ (it : M). bytes (wire it)) (nested step depth empty) it
+  nested-again zero it fits = absurd fits
+  nested-again (suc depth) it (fits, size) = (size, ap as_reading (again depth it fits))

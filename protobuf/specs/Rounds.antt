@@ -1,0 +1,114 @@
+-- When a message comes back from its bytes just as it was: what its fields have to fit in, and what may be unknown.
+-- Values in a program always fit their types, so what is left to ask of them is a size, a depth and unknown fields that
+-- are fields at all.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Text.Str use is_utf8
+use Rattle.core.specs.Numbers.Int as int
+from Rattle.protobuf.specs.Fields use Field, Item, Value, bytes, field_in, fixed32, fixed64, group, record_of, varint
+from Rattle.protobuf.specs.Messages use merged_next
+from Rattle.protobuf.specs.Readings use Reading, item
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ⊤, ℕ, ℤ, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from RattleIeee.Float use Float, binary32, binary64
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- The values that a field can hold: what a size or a number has room for. A group is only ever read.
+abbrev pub Fits : Value → Type 0
+Fits (varint n) = n < 2 ^ 64
+Fits (fixed64 n) = n < 2 ^ 64
+Fits (bytes its) = length its < 2 ^ 64
+Fits group = ⊥
+Fits (fixed32 n) = n < 2 ^ 32
+
+abbrev pub IsNumber : ℕ → Type 0
+IsNumber number = (1 ≤ number) × (number < 2 ^ 29)
+
+abbrev pub AllFit : List Item → Type 0
+AllFit [] = ⊤
+AllFit ((number, value) ∷ rest) = IsNumber number × Fits value × AllFit rest
+
+abbrev pub written : (number : ℕ) → Value → Field
+written number value = record { number = number; value = value; raw = record_of number value }
+
+-- What fields make of a message, one by one, without any bytes.
+abbrev pub taken : {M : Type 0} → (M → Field → Option M) → M → List Item → Option M
+taken _ message [] = Some message
+taken step message ((number, value) ∷ rest) = merged_next (λ it. taken step it rest) (step message (written number value))
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = ⊤
+Each P (it ∷ rest) = P it × Each P rest
+
+abbrev pub Perhaps : {A : Type 0} → (A → Type 0) → Option A → Type 0
+Perhaps _ None = ⊤
+Perhaps P (Some it) = P it
+
+-- An item that comes back from the value that stands for it, which a field can hold.
+abbrev pub Returns : {A : Type 0} → (A → Value) → (Value → Reading A) → A → Type 0
+Returns value_of read it = Fits (value_of it) × (read (value_of it) ≡ item it)
+
+-- A message inside another, which takes one level of the depth.
+abbrev pub Inside : {M : Type 0} → (Fit : ℕ → M → Type 0) → (wire : M → List ℕ) → (depth : ℕ) → M → Type 0
+Inside _ _ zero _ = ⊥
+Inside Fit wire (suc depth) it = Fit depth it × (length (wire it) < 2 ^ 64)
+
+abbrev pub strange_on : (known : ℕ → Bool) → (List ℕ → Type 0) → Option (Field × List ℕ) → Type 0
+strange_on _ _ None = ⊥
+strange_on known Next (Some (field, rest)) = (known field.number ≡ false) × Next rest
+
+-- Bytes that are fields, none of which is known.
+unfoldable pub Strange : (known : ℕ → Bool) → (depth fuel : ℕ) → List ℕ → Type 0
+Strange _ _ zero from = length from ≡ 0
+Strange known depth (suc fuel) from =
+    cond (eqb (length from) 0) ⊤ (strange_on known (Strange known depth fuel) (field_in depth from))
+
+-- What each type's values are. A program has no others.
+
+abbrev pub fit_int32 : ℤ → Type 0
+fit_int32 = int.Fits 32
+
+abbrev pub fit_int64 : ℤ → Type 0
+fit_int64 = int.Fits 64
+
+abbrev pub fit_uint32 : ℕ → Type 0
+fit_uint32 x = x < 2 ^ 32
+
+abbrev pub fit_uint64 : ℕ → Type 0
+fit_uint64 x = x < 2 ^ 64
+
+abbrev pub fit_sint32 : ℤ → Type 0
+fit_sint32 = int.Fits 32
+
+abbrev pub fit_sint64 : ℤ → Type 0
+fit_sint64 = int.Fits 64
+
+abbrev pub fit_bool : Bool → Type 0
+fit_bool _ = ⊤
+
+abbrev pub fit_fixed32 : ℕ → Type 0
+fit_fixed32 x = x < 2 ^ 32
+
+abbrev pub fit_fixed64 : ℕ → Type 0
+fit_fixed64 x = x < 2 ^ 64
+
+abbrev pub fit_sfixed32 : ℤ → Type 0
+fit_sfixed32 = int.Fits 32
+
+abbrev pub fit_sfixed64 : ℤ → Type 0
+fit_sfixed64 = int.Fits 64
+
+abbrev pub fit_float : Float → Type 0
+fit_float x = T (fits binary32 x)
+
+abbrev pub fit_double : Float → Type 0
+fit_double x = T (fits binary64 x)
+
+abbrev pub fit_string : List ℕ → Type 0
+fit_string x = (is_utf8 x ≡ true) × (length x < 2 ^ 64)
+
+abbrev pub fit_bytes : List ℕ → Type 0
+fit_bytes x = length x < 2 ^ 64
