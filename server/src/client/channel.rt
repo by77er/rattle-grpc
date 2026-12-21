@@ -1,0 +1,129 @@
+//! Starts calls on one connection.
+
+use crate::client::alarm::Alarm;
+use crate::client::call::Call;
+use crate::client::exchange::Exchange;
+use crate::metadata::Metadata;
+use crate::status::{Status, field};
+use crate::until::{Ended, Until};
+use grpc_core::status::Code;
+use grpc_core::timeout::{self, Timeout};
+use rattle_h2::Field;
+use rattle_h2::client::{NotSent, Requests};
+use rattle_service::{Clock, Service};
+use std::boxed::Box;
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::string::String;
+use std::task::Poll;
+use std::time::{Duration, Instant};
+use std::vec::Vec;
+
+/// What a new call asks for. It is what the layers around a [`Channel`] see.
+#[derive(Drop)]
+pub struct Opening {
+    /// The service's name and the method's: `/package.Service/Method`.
+    pub path: String,
+    pub metadata: Metadata,
+    /// How long the call may take in all, if that has a limit.
+    pub time: Option<Duration>,
+}
+
+/// One HTTP/2 connection to a server. As a service, it takes an [`Opening`] and gives a [`Call`] that has begun.
+///
+/// If starting a call fails, the server knows nothing of it, so it can be tried again on another connection.
+#[derive(Clone, Drop)]
+pub struct Channel<C> {
+    requests: Requests,
+    clock: C,
+    scheme: &'static str,
+    authority: String,
+    most: u32,
+}
+
+impl<C> Channel<C> {
+    /// `authority` is the server's name, with its port if that isn't the usual one. Messages can have up to 4 MiB.
+    pub fn new(requests: Requests, clock: C, authority: String) -> Channel<C> {
+        Channel { requests, clock, scheme: "http", authority, most: 4 * 1024 * 1024 }
+    }
+
+    /// Says that the connection is encrypted.
+    pub fn secure(mut self) -> Channel<C> {
+        self.scheme = "https";
+        self
+    }
+
+    /// Sets the most bytes that a message from the server may have.
+    pub fn with_most(mut self, most: u32) -> Channel<C> {
+        self.most = most;
+        self
+    }
+
+    fn head(&self, opening: &Opening) -> Vec<Field> {
+        let mut head = Vec::new();
+        head.push(field(b":method", b"POST"));
+        head.push(field(b":scheme", self.scheme.as_bytes()));
+        head.push(field(b":path", opening.path.as_bytes()));
+        head.push(field(b":authority", self.authority.as_bytes()));
+        head.push(field(b"te", b"trailers"));
+        head.push(field(b"content-type", b"application/grpc"));
+        if let Some(time) = opening.time {
+            let time = Timeout { seconds: time.as_secs(), nanoseconds: time.subsec_nanos() };
+            head.push(field(b"grpc-timeout", &timeout::write(time)));
+        }
+        opening.metadata.put(&mut head);
+        head
+    }
+}
+
+impl<C: Clock + Clone + Drop + Send + Sync + 'static> Service<Opening> for Channel<C> {
+    type Response = Call;
+    type Error = Status;
+    ghost accepts = { λ _ _. ⊤ };
+    ghost answers = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn call(&self, opening: Opening) -> impl Future<Output = Result<Call, Status>> + Drop + Send {
+        let begun = Instant::now();
+        let head = self.head(&opening);
+        let opened: Opened = Box::pin(open(self.requests.clone(), self.clock.clone(), self.most, head, begun, opening.time));
+        opened
+    }
+}
+
+type Opened = Pin<Box<dyn Future<Output = Result<Call, Status>> + Drop + Send>>;
+
+/// Sends a call's head, and gives the call once it is on its way.
+#[partial]
+#[unconfined]
+async fn open<C: Clock + Clone + Drop + Send + Sync + 'static>(
+    requests: Requests,
+    clock: C,
+    most: u32,
+    head: Vec<Field>,
+    begun: Instant,
+    time: Option<Duration>,
+) -> Result<Call, Status> {
+    let mut late = Alarm::new(clock.clone(), begun, time);
+    let late = &mut late;
+    let sending = requests.send(&head);
+    let never = poll_fn(|_| Poll::Pending);
+    match Until::new(sending, never, poll_fn(move |context| late.poll(context))).await {
+        Ended::Done(Ok((answer, writer))) => Ok(Call::new(Exchange::new(
+            answer,
+            writer,
+            requests.clone(),
+            most,
+            Alarm::new(clock.clone(), begun, time),
+            Alarm::new(clock.clone(), begun, time),
+        ))),
+        Ended::Done(Err(NotSent::Closed)) => {
+            Err(Status::new(Code::Unavailable, "the connection takes no more calls"))
+        }
+        Ended::Done(Err(NotSent::Wrong)) => Err(Status::new(Code::Internal, "the call's head can't be sent")),
+        Ended::Canceled => Err(Status::new(Code::Cancelled, "the call was cancelled")),
+        Ended::Late => Err(Status::new(Code::DeadlineExceeded, "the call's time is over")),
+    }
+}
+

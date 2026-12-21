@@ -1,0 +1,23 @@
+-- A client's call has one status: once it is there, it stays, whatever the server sends.
+from Rattle.grpc_core.specs.Answers use Asks
+from Rattle.grpc_core.types use Status, status-Code as Code
+from Rattle.rattle_grpc.types use Over, client-hearing-Hearing as Hearing, client-hearing-Said as Said, status-Status as CallStatus
+from RattleGenerated.Prelude use None, Some, ◌≡◌, ⊤
+
+-- The status is as it was, whether there was one or not.
+abbrev pub Keeps : (old new : Hearing) → Type 0
+Keeps old new = new.ended ≡ old.ended
+
+-- Only an ended call has a status, and it never gets another. No message comes after it.
+abbrev pub IsTold : Said → (old new : Hearing) → Type 0
+IsTold Over old new = (new.ended ≡ None → ⊥) × ((old.ended ≡ None → ⊥) → Keeps old new)
+IsTold _ old new = (old.ended ≡ None) × (new.ended ≡ None)
+
+-- The status that a call is told first has the code that gRPC's rules chose for what came: `Asks` in `grpc_core`, which says
+-- why (`Because`).
+abbrev pub TellsCode : Said → (old new : Hearing) → Type 0
+TellsCode Over old new =
+    old.ended ≡ None
+    → (code : Code) × Asks old.most (Status code) old.answer new.answer
+      × ((status : CallStatus) × (new.ended ≡ Some status) × (status.code ≡ code))
+TellsCode _ old new = ⊤

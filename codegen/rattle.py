@@ -281,7 +281,7 @@ impl message::Message for {name} {{
 {parts}"""
 
     def service(self, path, service):
-        name, small, methods, arms = service.name, snake(service.name), [], []
+        name, small, methods, arms, asks = service.name, snake(service.name), [], [], []
         for method in service.method:
             takes = self.path(self.library.messages[method.input_type])
             gives = self.path(self.library.messages[method.output_type])
@@ -304,7 +304,7 @@ impl message::Message for {name} {{
                 f" -> impl future::Future<Output = result::Result<{output}, E>> + Drop + Send{where};"
             )
             before = "" if method.client_streaming else f"""
-            let request = match service::only_request::<C, {takes}>(call).await {{
+            let request = match service::only_message::<C, {takes}>(call).await {{
                 Ok(request) => request,
                 Err(closed) => return Err(E::from(closed)),
             }};"""
@@ -314,6 +314,14 @@ impl message::Message for {name} {{
                 Ok(()) => Ok(()),
                 Err(closed) => Err(E::from(closed)),
             }}"""
+            one = "" if method.client_streaming else f", request: &{takes}"
+            way = "talk" if method.client_streaming else "listen" if method.server_streaming else "unary"
+            out = {"talk": f"service::Talk<C::Call, {takes}, {gives}>", "listen": f"service::Listen<C::Call, {gives}>"}.get(way, gives)
+            asks.append(
+                f"    /// The call `/{path}/{method.name}`.\n    #[partial]\n    pub async fn {snake(method.name)}(&self{one})"
+                f" -> result::Result<{out}, C::Error>\n        requires {{ C-Caller.ready self.now.caller }}\n    {{\n        service::{way}::<C, {takes}, {gives}>"
+                f"(&self.caller, {name}Call::{camel(method.name)}.path(){', request' if one else ''}).await\n    }}"
+            )
             arms.append(f"        {name}Call::{camel(method.name)} => {{{before}\n            {after}\n        }}")
         nl = "\n"
         cases = [(camel(method.name), f"/{path}/{method.name}") for method in service.method]
@@ -379,5 +387,15 @@ pub async fn serve_{small}<S: {name}<C, E> + Sync, C: service::Call, E: From<ser
         Some(which) => Some(run_{small}(service, which, call).await),
         None => None,
     }}
+}}
+
+/// Calls `{path}`, as `protobuf::service` describes it.
+#[derive(Drop)]
+pub struct {name}Client<C> {{
+    pub caller: C,
+}}
+
+impl<C: service::Caller> {name}Client<C> {{
+{(nl + nl).join(asks)}
 }}
 """

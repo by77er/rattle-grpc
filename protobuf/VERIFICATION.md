@@ -44,7 +44,7 @@ Then it writes the code, and proofs that the code does that. In the table, "ever
   the runtime's generic code to itself. They are proved to give the right result if they end, and `decode` goes down only as many
   levels as its limit. The fuzzer has such messages.
 - **Which error comes.** The proofs say when there is one.
-- **The async code** (`Requests`, `Replies`, `only_request`, `run_…`) is proved not to panic by itself, and its order of calls is
+- **The async code** (`Requests`, `Replies`, `only_message`, `run_…`) is proved not to panic by itself, and its order of calls is
   tested. Contracts on async functions would have to speak of what the other side sends, and a `Call` promises nothing of that.
 - **That the generator reads a `.proto` file rightly.** Its specifications and its code are proved to agree, but both come from it.
   If it took a field's number wrongly in both, the proofs would hold. Conformance and the comparison with `protoc` test this.

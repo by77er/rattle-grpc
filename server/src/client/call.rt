@@ -1,0 +1,103 @@
+//! One call, as the program that makes it sees it.
+
+use crate::client::exchange::Exchange;
+use crate::metadata::Metadata;
+use crate::status::Status;
+use grpc_core::status::Code;
+use protobuf::service::{self, Closed, Refusal};
+use std::future::{Future, poll_fn};
+use std::sync::Mutex;
+use std::task::Poll;
+use std::vec::Vec;
+
+/// A call that has begun. If it is dropped before it is over, the server is told that it was cancelled.
+#[derive(Drop)]
+pub struct Call {
+    exchange: Mutex<Exchange>,
+}
+
+impl Call {
+    pub(crate) fn new(exchange: Exchange) -> Call {
+        Call { exchange: Mutex::new(exchange) }
+    }
+
+    /// Waits for the metadata that comes before the first message. There is none if the call ended without a message.
+    #[partial]
+    #[unconfined]
+    pub async fn headers(&self) -> Metadata {
+        poll_fn(move |context| self.exchange.lock().poll_headers(context)).await
+    }
+
+    /// Gives the call up. Whoever waits for a message is told.
+    #[partial]
+    #[unconfined]
+    pub fn cancel(&self) {
+        self.exchange.lock().cancel();
+    }
+
+    /// Whether the server has said that it did nothing with the call. Then it can be made again.
+    #[partial]
+    #[unconfined]
+    pub fn is_untouched(&self) -> bool {
+        self.exchange.lock().is_untouched()
+    }
+}
+
+impl service::Call for Call {
+    #[partial]
+    #[unconfined]
+    fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop + Send {
+        poll_fn(move |context| self.exchange.lock().poll_receive(context))
+    }
+
+    /// If it is dropped before it is ready, the message is still sent whole or not at all.
+    #[partial]
+    #[unconfined]
+    fn send(&self, message: Vec<u8>) -> impl Future<Output = Result<(), Closed>> + Drop + Send {
+        let mut message = Some(message);
+        poll_fn(move |context| {
+            let mut exchange = self.exchange.lock();
+            loop {
+                match exchange.poll_flush(context) {
+                    Poll::Ready(Ok(())) => {}
+                    other => return other,
+                }
+                match message.take() {
+                    Some(bytes) => {
+                        if exchange.add(&bytes).is_err() {
+                            return Poll::Ready(Err(Closed));
+                        }
+                    }
+                    None => return Poll::Ready(Ok(())),
+                }
+            }
+        })
+    }
+
+    #[partial]
+    #[unconfined]
+    fn refuse(&self, reason: Refusal) {
+        let status = match reason {
+            Refusal::Unreadable(_) => Status::new(Code::Internal, "a message can't be read"),
+            Refusal::NoMessage => Status::new(Code::Internal, "the call gives one message, and none came"),
+            Refusal::ManyMessages => Status::new(Code::Internal, "the call gives one message, and more came"),
+        };
+        self.exchange.lock().refuse(status);
+    }
+}
+
+impl service::Asked for Call {
+    type Error = Status;
+
+    #[partial]
+    #[unconfined]
+    fn end(&self) -> impl Future<Output = Result<(), Closed>> + Drop + Send {
+        poll_fn(move |context| self.exchange.lock().poll_end(context))
+    }
+
+    #[partial]
+    #[unconfined]
+    fn status(&self) -> Status {
+        self.exchange.lock().status()
+    }
+}

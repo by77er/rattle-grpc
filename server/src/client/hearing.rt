@@ -1,0 +1,208 @@
+//! What the server has said in one call. Everything that it sends goes through here, whatever it is, and none of it can
+//! make this panic or give the call a second status.
+
+ghost { from Rattle.rattle_grpc.specs.Hearings use IsTold, Keeps, TellsCode };
+ghost { from Rattle.grpc_core.specs.Answers use Closes };
+ghost { from Rattle.grpc_core.types use Fine, Known, Unavailable };
+
+use crate::metadata::Metadata;
+use crate::status::Status;
+use grpc_core::answer::{Answer, Told, of_reset};
+use grpc_core::head;
+use grpc_core::status::{Code, unescape};
+use rattle_h2::Field;
+use std::vec::Vec;
+
+/// What the program can be told now.
+#[derive(Drop)]
+pub(crate) enum Said {
+    /// Nothing, until more comes.
+    Wait,
+    Got(Vec<u8>),
+    /// The call is over. From now on it has a status.
+    Over,
+}
+
+#[derive(Drop)]
+pub(crate) struct Hearing {
+    answer: Answer,
+    /// The most bytes that a message may have.
+    most: u32,
+    headers: Metadata,
+    /// The status that the server gave.
+    given: Option<Status>,
+    /// Why the call ended, if the server didn't say.
+    reason: &'static str,
+    ended: Option<Status>,
+    ghost once: { (ended ≡ None → answer.phase ≡ Known → ⊥) × ((answer.phase ≡ Known) ⊎ (ended ≡ None)) },
+}
+
+#[total]
+#[never_panics]
+fn find<'a>(fields: &'a [Field], name: &[u8]) -> Option<&'a [u8]> {
+    for field in fields {
+        if field.name[..] == *name {
+            return Some(&field.value);
+        }
+    }
+    None
+}
+
+/// The number that three digits write, or 0.
+#[total]
+#[never_panics]
+fn http_status(text: &[u8]) -> u32 {
+    if text.len() != 3 {
+        return 0;
+    }
+    let mut value = 0;
+    for &digit in text {
+        if digit < b'0' || digit > b'9' {
+            return 0;
+        }
+        value = value % 100 * 10 + (digit - b'0') as u32;
+    }
+    value
+}
+
+/// The status in the fields that end a response.
+#[total]
+#[never_panics]
+fn read_status(fields: &[Field]) -> Option<Status> {
+    let code = Code::read(find(fields, b"grpc-status")?);
+    let message = match find(fields, b"grpc-message") {
+        Some(text) => unescape(text),
+        None => Vec::new(),
+    };
+    Some(Status { code, message, trailers: Metadata::of(fields) })
+}
+
+/// What to say if nothing else is known.
+#[total]
+#[never_panics]
+fn default_reason(code: Code) -> &'static str {
+    match code {
+        Code::ResourceExhausted => "a message is too large",
+        Code::Internal => "a message is compressed, or was cut off",
+        Code::Unknown => "the response has no status",
+        _ => "the response isn't one of gRPC",
+    }
+}
+
+impl Hearing {
+    #[total]
+    #[never_panics]
+    pub(crate) fn new(most: u32) -> Hearing
+        ensures { result.ended ≡ None }
+    {
+        Hearing { answer: Answer::new(), most, headers: Metadata::new(), given: None, reason: "", ended: None }
+    }
+
+    /// The head of the response came. `ends` says that nothing follows.
+    #[total]
+    #[never_panics]
+    pub(crate) fn head(&mut self, fields: &[Field], ends: bool)
+        ensures { Keeps self.old self.new }
+    {
+        let status = http_status(find(fields, b":status").unwrap_or(b""));
+        let is_grpc = head::is_grpc(find(fields, b"content-type").unwrap_or(b""));
+        if ends {
+            self.given = read_status(fields);
+        } else {
+            self.headers = Metadata::of(fields);
+        }
+        let code = self.given_code();
+        self.answer.head(status, is_grpc, code, ends);
+    }
+
+    /// Bytes of the body came. If they are of no use any more, they are dropped.
+    #[total]
+    #[never_panics]
+    pub(crate) fn push(&mut self, bytes: &[u8])
+        ensures { Keeps self.old self.new }
+    {
+        self.answer.push(bytes);
+    }
+
+    /// The response ended, with these fields.
+    #[total]
+    #[never_panics]
+    pub(crate) fn end(&mut self, trailers: &[Field])
+        ensures { Keeps self.old self.new }
+    {
+        if self.answer.is_open() {
+            self.given = read_status(trailers);
+        }
+        let code = self.given_code();
+        self.answer.end(code);
+    }
+
+    /// The server reset the stream with this code, or the whole connection is over.
+    #[total]
+    #[never_panics]
+    pub(crate) fn cut(&mut self, code: u32, is_lost: bool)
+        ensures { Keeps self.old self.new }
+        ensures lost { is_lost ≡ true → Closes Unavailable self.old.answer self.new.answer }
+    {
+        if self.answer.is_open() {
+            self.reason = if is_lost { "the connection is over" } else { "the server reset the call" };
+        }
+        self.answer.close(if is_lost { Code::Unavailable } else { of_reset(code) });
+    }
+
+    /// The program ends the call itself.
+    #[total]
+    #[never_panics]
+    pub(crate) fn stop(&mut self, code: Code, reason: &'static str)
+        requires { code ≡ Fine → ⊥ }
+        ensures { Keeps self.old self.new }
+    {
+        if self.answer.is_open() {
+            self.reason = reason;
+        }
+        self.answer.stop(code);
+    }
+
+    /// The next message, or that the call is over.
+    #[total]
+    #[never_panics]
+    pub(crate) fn next(&mut self) -> Said
+        ensures { IsTold result self.old self.new }
+        ensures code { TellsCode result self.old self.new }
+    {
+        match self.answer.next(self.most) {
+            Told::Wait => Said::Wait,
+            Told::Got(message) => Said::Got(message),
+            Told::Nothing => Said::Over,
+            Told::Status(code) => {
+                self.ended = Some(match self.given.take() {
+                    Some(given) if given.code == code => given,
+                    _ if self.reason.len() > 0 => Status::new(code, self.reason),
+                    _ => Status::new(code, default_reason(code)),
+                });
+                Said::Over
+            }
+        }
+    }
+
+    #[total]
+    #[never_panics]
+    fn given_code(&self) -> Option<Code> {
+        match &self.given {
+            Some(given) => Some(given.code),
+            None => None,
+        }
+    }
+
+    /// What came before the first message. There is nothing until the head came.
+    pub(crate) fn headers(&self) -> &Metadata {
+        &self.headers
+    }
+
+    /// How the call ended, once that was told.
+    pub(crate) fn ended(&self) -> &Option<Status>
+        ensures { result.now ≡ self.now.ended }
+    {
+        &self.ended
+    }
+}

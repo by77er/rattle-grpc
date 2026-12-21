@@ -22,6 +22,11 @@ local_path_override(
     module_name = "rattle_h2",
     path = "../rattle-h2",
 )
+bazel_dep(name = "rattle_transport")
+local_path_override(
+    module_name = "rattle_transport",
+    path = "../rattle-transport",
+)
 bazel_dep(name = "rattle_service")
 local_path_override(
     module_name = "rattle_service",

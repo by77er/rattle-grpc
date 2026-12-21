@@ -15,7 +15,7 @@ use rattle_service::{
 };
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr};
 use std::println;
 use std::string::String;
 use std::sync::Arc;
@@ -103,6 +103,18 @@ impl Transport for Socket {
     #[unconfined]
     fn poll_write(&mut self, context: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
         self.0.poll_write(context, bytes)
+    }
+
+    #[partial]
+    #[unconfined]
+    fn poll_flush(&mut self, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    #[partial]
+    #[unconfined]
+    fn poll_close(&mut self, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(self.0.shutdown(Shutdown::Write))
     }
 }
 

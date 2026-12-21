@@ -1,7 +1,9 @@
-//! A gRPC server over HTTP/2.
+//! gRPC over HTTP/2, for servers and clients.
 //!
 //! [`answer`] runs one call. It gives the call to a service, which may have layers around it, and then ends the call with
 //! exactly one status. A service that `rattle_proto_library` generated runs with its `serve_…` function.
+//!
+//! [`client`] has the other end: what makes calls, and the calls themselves.
 //!
 //! It starts no tasks, opens no sockets and has no clock of its own: those come from the program.
 
@@ -9,8 +11,10 @@
 
 mod answer;
 mod call;
+pub mod client;
 mod exchange;
 mod metadata;
+mod outflow;
 mod status;
 mod until;
 

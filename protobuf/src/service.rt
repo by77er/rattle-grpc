@@ -14,6 +14,15 @@
 //! drop that before it ends, as it does when a client cancels, and may run it on any thread.
 //!
 //! Where `E` has a `From<Closed>`, a method can use `?` on what a stream gives.
+//!
+//! A generated client has one async method per call too. Its `C` is a [`Caller`], and a method goes by the kind of call:
+//!
+//! | Kind | Takes | Gives |
+//! |---|---|---|
+//! | unary | `&T` | `Result<U, E>` |
+//! | client streaming | | `Result<Talk<Call, T, U>, E>`: `send`, and then `finish` for the reply |
+//! | server streaming | `&T` | `Result<Listen<Call, U>, E>`: `next` |
+//! | two-way streaming | | `Result<Talk<Call, T, U>, E>`: `send`, `end` and `next` |
 
 use std::future::Future;
 use std::marker::PhantomData;
@@ -24,7 +33,7 @@ use crate::message::{decode, encode, Message};
 
 /// A stream that broke off: the call was cancelled, its connection was lost, or a message in it couldn't be read.
 /// The server knows which, and tells the client if it still can. Nothing more comes from the stream, or goes out.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Drop, PartialEq, Eq, Debug)]
 pub struct Closed;
 
 /// Why a call's requests can't be used.
@@ -100,9 +109,9 @@ impl<'a, C: Call, T: Message> Replies<'a, C, T> {
     }
 }
 
-/// The request of a call that takes just one. The generated `serve` functions use it.
+/// The message that comes in if there is just one: the request at a server, or the reply at a client.
 #[partial]
-pub async fn only_request<C: Call, T: Message>(call: &C) -> Result<T, Closed> {
+pub async fn only_message<C: Call, T: Message>(call: &C) -> Result<T, Closed> {
     let bytes = match call.receive().await? {
         Some(bytes) => bytes,
         None => {
@@ -127,4 +136,149 @@ pub async fn only_request<C: Call, T: Message>(call: &C) -> Result<T, Closed> {
 #[partial]
 pub async fn only_reply<C: Call, T: Message>(call: &C, reply: T) -> Result<(), Closed> {
     call.send(encode(&reply)).await
+}
+
+/// A call at the client's end. After `receive` gave `Closed`, or nothing more, it has a status.
+pub trait Asked: Call {
+    /// How a call fails, such as a gRPC status.
+    type Error: Drop + Send;
+
+    /// Says that no more messages go out.
+    fn end(&self) -> impl Future<Output = Result<(), Closed>> + Drop + Send;
+
+    /// How the call ended.
+    fn status(&self) -> Self::Error;
+}
+
+/// What makes calls, for generated clients.
+pub trait Caller: Sync {
+    type Call: Asked<Error = Self::Error> + Drop + Send;
+    type Error: Drop + Send;
+    /// What must hold before a call starts, such as that the service under the caller takes every call.
+    ghost ready: { Self → Type 0 };
+
+    /// Starts the call with this path.
+    fn start(&self, path: &'static str) -> impl Future<Output = Result<Self::Call, Self::Error>> + Drop + Send
+        requires { ready self.now };
+}
+
+/// Starts a call that takes one request, and sends that.
+#[partial]
+async fn ask<C: Caller, T: Message>(caller: &C, path: &'static str, request: &T) -> Result<C::Call, C::Error>
+    requires { C-Caller.ready caller.now }
+{
+    let bytes = encode(request);
+    let call = caller.start(path).await?;
+    // If one of these fails, the call is over, and its status says why.
+    if call.send(bytes).await.is_ok() {
+        let _ = call.end().await;
+    }
+    Ok(call)
+}
+
+/// Makes a call with one request and one reply.
+#[partial]
+pub async fn unary<C: Caller, T: Message, U: Message>(caller: &C, path: &'static str, request: &T) -> Result<U, C::Error>
+    requires { C-Caller.ready caller.now }
+{
+    let call = ask::<C, T>(caller, path, request).await?;
+    match only_message::<C::Call, U>(&call).await {
+        Ok(reply) => Ok(reply),
+        Err(_) => Err(call.status()),
+    }
+}
+
+/// Makes a call with one request and a stream of replies.
+#[partial]
+pub async fn listen<C: Caller, T: Message, U: Message>(
+    caller: &C,
+    path: &'static str,
+    request: &T,
+) -> Result<Listen<C::Call, U>, C::Error>
+    requires { C-Caller.ready caller.now }
+{
+    let call = ask::<C, T>(caller, path, request).await?;
+    Ok(Listen { call, of: PhantomData })
+}
+
+/// Makes a call with a stream of requests.
+#[partial]
+pub async fn talk<C: Caller, T: Message, U: Message>(caller: &C, path: &'static str) -> Result<Talk<C::Call, T, U>, C::Error>
+    requires { C-Caller.ready caller.now }
+{
+    let call = caller.start(path).await?;
+    Ok(Talk { call, of: PhantomData })
+}
+
+#[partial]
+async fn next_reply<C: Asked + Drop, U: Message>(call: &C) -> Result<Option<U>, C::Error> {
+    match Requests::<C, U>::new(call).next().await {
+        Ok(reply) => Ok(reply),
+        Err(_) => Err(call.status()),
+    }
+}
+
+/// The replies of a call that took one request. If it is dropped before the last, the call is cancelled.
+#[derive(Drop)]
+pub struct Listen<C, U> {
+    call: C,
+    of: PhantomData<U>,
+}
+
+impl<C: Asked + Drop, U: Message> Listen<C, U> {
+    /// The next reply, or `None` if the call went well and is over.
+    #[partial]
+    pub async fn next(&self) -> Result<Option<U>, C::Error> {
+        next_reply::<C, U>(&self.call).await
+    }
+
+    /// The call itself, for its metadata.
+    pub fn call(&self) -> &C {
+        &self.call
+    }
+}
+
+/// A call with a stream of requests. One part of a program can send while another waits for replies.
+/// If it is dropped before the call is over, the call is cancelled.
+#[derive(Drop)]
+pub struct Talk<C, T, U> {
+    call: C,
+    of: PhantomData<(T, U)>,
+}
+
+impl<C: Asked + Drop, T: Message, U: Message> Talk<C, T, U> {
+    /// Sends a request, and waits while the server has no room for it. If that fails, `next` or `finish` tells why.
+    #[partial]
+    pub async fn send(&self, request: &T) -> Result<(), Closed> {
+        let bytes = encode(request);
+        self.call.send(bytes).await
+    }
+
+    /// Says that no more requests come.
+    #[partial]
+    pub async fn end(&self) -> Result<(), Closed> {
+        self.call.end().await
+    }
+
+    /// The next reply, or `None` if the call went well and is over.
+    #[partial]
+    pub async fn next(&self) -> Result<Option<U>, C::Error> {
+        next_reply::<C, U>(&self.call).await
+    }
+
+    /// Ends the requests, and gives the reply of a call that has just one.
+    #[partial]
+    pub async fn finish(self) -> Result<U, C::Error> {
+        // If that fails, the call is over, and its status says why.
+        let _ = self.call.end().await;
+        match only_message::<C, U>(&self.call).await {
+            Ok(reply) => Ok(reply),
+            Err(_) => Err(self.call.status()),
+        }
+    }
+
+    /// The call itself, for its metadata.
+    pub fn call(&self) -> &C {
+        &self.call
+    }
 }

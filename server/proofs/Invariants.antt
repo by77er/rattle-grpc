@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.rattle_grpc.crate.given use exchange-impl-Exchange-poll_flush-given, exchange-impl-Exchange-poll_receive-given
+from Rattle.rattle_grpc.crate.given use exchange-impl-Exchange-poll_receive-given, outflow-poll_push-given
+from Rattle.grpc_core.types use Open
+from RattleGenerated.Prelude use ◌≡◌
 from Rattle.rattle_grpc.specs.Exchanges use InStep
 
 abbrev pub exchange-impl-Exchange-poll_receive {𝓁} : exchange-impl-Exchange-poll_receive-given {𝓁, _}
@@ -8,7 +10,5 @@ exchange-impl-Exchange-poll_receive = record {
   loop-self = λ now. InStep now.self.old.writer now.self.old.outgoing.phase;
 }
 
-abbrev pub exchange-impl-Exchange-poll_flush {𝓁} : exchange-impl-Exchange-poll_flush-given {𝓁, _}
-exchange-impl-Exchange-poll_flush = record {
-  loop-self = λ now. InStep now.self.old.writer now.self.old.outgoing.phase;
-}
+abbrev pub outflow-poll_push {𝓁} : outflow-poll_push-given {𝓁, _}
+outflow-poll_push = record { loop-outgoing = λ now. now.outgoing.old.phase ≡ Open }

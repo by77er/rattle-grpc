@@ -17,8 +17,16 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn new(code: Code, message: &str) -> Status {
+    #[total]
+    #[never_panics]
+    pub fn new(code: Code, message: &str) -> Status
+        ensures { result.code ≡ code }
+    {
         Status { code, message: message.as_bytes().to_vec(), trailers: Metadata::new() }
+    }
+
+    pub(crate) fn copy(&self) -> Status {
+        Status { code: self.code, message: self.message.clone(), trailers: self.trailers.copy() }
     }
 
     /// Tells the client that it may only send messages as they are.

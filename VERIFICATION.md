@@ -1,11 +1,11 @@
-# What is proved of gRPC's rules and of the server
+# What is proved of gRPC's rules, the server and the client
 
 `bazel build //core:grpc_core //server:rattle_grpc` checks every proof here. [protobuf/VERIFICATION.md](protobuf/VERIFICATION.md) is
 about the messages. "Proved" means for whatever bytes a client sends, however they are split, and in whatever order the handler does
 things. "Tested" means that `tests/interop` tried it.
 
 The crate `grpc_core` has the rules of the protocol. It does no input or output. The crate `rattle_grpc` applies them to one HTTP/2
-stream per call. `grpc_core` also has the rules for a client's side of a call. No crate runs them on a connection yet.
+stream per call. `grpc_core` also has the rules for a client's side of a call, and `rattle_grpc` runs them on a connection too.
 
 | Property | Status | Where | Relies on |
 | --- | --- | --- | --- |
@@ -29,7 +29,12 @@ stream per call. `grpc_core` also has the rules for a client's side of a call. N
 | Wherever a connection breaks off, the messages that one end is told are the first of those that the other end sent. This holds both ways. | Proved, for two ends that both follow these rules | `FirstOfTheSent`, `RequestsArrive` in `BothEnds.antt` | That HTTP/2 carries a body unchanged, which `rattle-h2` proves for its two ends |
 | If a client is told that all went well, it was told every message that the server's handler sent. | Proved, likewise | `FineMeansSame` | That a stream's end comes after all of its bytes |
 | A deadline is written so that a server reads at least the time that was meant, and less than one unit more. | Proved | `Near` in the contract of `timeout::write`, and `ReadsWhatItSays` in `Timeouts.antt` | |
-| It works with others' clients. | **Tested** | all 14 of gRPC's interoperability tests that need no TLS, account or compression, with the clients for Go and Java; and `examples/greeter/try.py` with Python's | |
+| A client's call ends with exactly one status, whatever the server sends, and reading what the server sent never panics. | Proved | `Keeps`, `IsTold` in `server/specs/Hearings.antt`; `hearing.rt` is `#[total] #[never_panics]` | |
+| The code of that status is the one that the rules above chose for what came, which `Because` explains. | Proved | `TellsCode` in `Hearings.antt` | |
+| A call whose connection breaks off ends with `Unavailable`, unless it had already ended. | Proved, from the moment that the break is noticed | the `lost` clause of `Hearing::cut` | That HTTP/2 tells each request when the connection is over, which `tests/both` in `rattle-h2` tries |
+| The status is the one that the server's answer means, and a call that the server refused before it did anything with it may be sent again, and only such a call. | **Tested** | `tests/interop/fuzz_client.py`: a server that answers in 14 right and wrong ways and then breaks off or sends junk; each call must get the status that its answer means | |
+| It works with others' clients. | **Tested** | all 14 of gRPC's interoperability tests that need no TLS, account or compression, with the clients for Go and Java; and `examples/greeter/try.py` with Python's |
+| It works with others' servers. | **Tested** | the same 14 tests with this client, against Go's server and against this server | |
 
 ## Limits
 
@@ -51,9 +56,9 @@ stream per call. `grpc_core` also has the rules for a client's side of a call. N
 
 - Rattle, its checker and its standard library, with what they rest on; and what `rattle-h2` and `rattle-service` list.
 - No axioms, no `unsafe`, and no clause that is skipped or only checked when it runs.
-- The specifications say what gRPC's documents say. `tests/mutations.py` breaks the code in 54 ways, and a proof refuses each.
+- The specifications say what gRPC's documents say. `tests/mutations.py` breaks the code in 58 ways, and a proof refuses each.
 
 ## Not here
 
-TLS, compression, reflection and health checks, and the part of a client that runs calls on a connection. If the time of a call is over while a reply is sent in part, the stream is
+TLS, compression, reflection and health checks. If the time of a call is over while a reply is sent in part, the stream is
 reset, since a status can't come in the middle of a message.

@@ -1,0 +1,27 @@
+//! Sends messages, for both ends.
+
+ghost { from Rattle.grpc_core.types use Open };
+
+use grpc_core::outgoing::Outgoing;
+use protobuf::service::Closed;
+use rattle_h2::BodyWriter;
+use std::task::{Context, Poll};
+
+/// Sends what waits. It is ready when nothing does.
+#[partial]
+#[unconfined]
+pub(crate) fn poll_push(outgoing: &mut Outgoing, writer: &BodyWriter, context: &mut Context<'_>) -> Poll<Result<(), Closed>>
+    requires { outgoing.old.phase ≡ Open }
+    ensures { outgoing.new.phase ≡ Open }
+{
+    while outgoing.rest().len() > 0 {
+        let rest = outgoing.rest();
+        let length = rest.len();
+        match writer.poll_send(context, rest) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Ok(count)) => outgoing.sent(count.min(length)),
+            Poll::Ready(Err(_)) => return Poll::Ready(Err(Closed)),
+        }
+    }
+    Poll::Ready(Ok(()))
+}

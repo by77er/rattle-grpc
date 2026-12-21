@@ -1,0 +1,307 @@
+//! The client of gRPC's interoperability tests, against any server on this computer: `client PORT CASE`.
+//! `client PORT fuzz CALLS` is for tests/interop/fuzz_client.py.
+//! https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md says what each case has to do.
+//!
+//! It runs on a runtime of its own, to show that the library needs no particular one.
+
+#![targets("x86_64-linux")]
+
+use grpc_testing::{
+    EchoStatus, Empty, Payload, ResponseParameters, SimpleRequest, StreamingInputCallRequest, StreamingOutputCallRequest,
+    TestServiceClient, UnimplementedServiceClient,
+};
+use protobuf::message::Message;
+use protobuf::service::Asked;
+use rattle_grpc::client::{Call, Channel, Client};
+use rattle_grpc::{Code, Status};
+use rattle_h2::client;
+use rattle_service::Clock;
+use std::future::{Future, poll_fn};
+use std::println;
+use std::string::String;
+use std::task::Poll;
+use std::thread;
+use std::time::{Duration, Instant};
+use std::vec::Vec;
+use tiny::{Socket, run};
+
+const INITIAL: &[u8] = b"x-grpc-test-echo-initial";
+const TRAILING: &[u8] = b"x-grpc-test-echo-trailing-bin";
+
+/// The runtime asks again every millisecond, so it's enough to look at the time.
+#[derive(Clone, Copy, Drop)]
+struct Looks;
+
+impl Clock for Looks {
+    #[partial]
+    #[unconfined]
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Drop + Send {
+        let begun = Instant::now();
+        poll_fn(move |_| if begun.elapsed() >= duration { Poll::Ready(()) } else { Poll::Pending })
+    }
+}
+
+type Tests = TestServiceClient<Client<Channel<Looks>>>;
+
+fn payload(size: usize) -> Payload {
+    let mut payload = Payload::new();
+    payload.body.resize(size, 0);
+    payload
+}
+
+fn wants(sizes: &[i32]) -> StreamingOutputCallRequest {
+    let mut request = StreamingOutputCallRequest::new();
+    for &size in sizes {
+        let mut one = ResponseParameters::new();
+        one.size = size;
+        request.response_parameters.push(one);
+    }
+    request
+}
+
+fn length(payload: &Option<Payload>) -> usize {
+    match payload {
+        Some(payload) => payload.body.len(),
+        None => 0,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn fine<T: Drop>(result: Result<T, Status>) -> T {
+    match result {
+        Ok(it) => it,
+        Err(status) => {
+            println!("the status is {} {}", status.code.number(), String::from_utf8_lossy(&status.message));
+            panic!("the call failed")
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn fails<T: Drop>(result: Result<T, Status>, code: Code) -> Status {
+    match result {
+        Ok(_) => panic!("the call went well"),
+        Err(status) => {
+            assert!(status.code == code, "the status is {} {}", status.code.number(), String::from_utf8_lossy(&status.message));
+            status
+        }
+    }
+}
+
+const REQUESTS: [usize; 4] = [27_182, 8, 1_828, 45_904];
+const REPLIES: [i32; 4] = [31_415, 9, 2_653, 58_979];
+
+#[partial]
+#[unconfined]
+async fn try_metadata(call: &Call) {
+    assert!(call.headers().await.get(INITIAL).as_deref() == Some(b"test_initial_metadata_value"), "the first metadata is gone");
+    let trailers = call.status().trailers;
+    assert!(trailers.get(TRAILING).as_deref() == Some(&[0xab, 0xab, 0xab]), "the last metadata is gone");
+}
+
+#[partial]
+#[unconfined]
+async fn try_case(channel: Channel<Looks>, case: &str) {
+    let mut caller = Client::new(channel.clone());
+    match case {
+        "custom_metadata" => {
+            assert!(caller.add(INITIAL, b"test_initial_metadata_value"), "the metadata was refused");
+            assert!(caller.add(TRAILING, &[0xab, 0xab, 0xab]), "the metadata was refused");
+        }
+        "timeout_on_sleeping_server" => caller = caller.with_time(Duration::from_millis(1)),
+        _ => {}
+    }
+    let tests: Tests = TestServiceClient { caller };
+    match case {
+        "empty_unary" => {
+            fine(tests.empty_call(&Empty::new()).await);
+        }
+        "large_unary" => {
+            let mut request = SimpleRequest::new();
+            request.response_size = 314_159;
+            request.payload = Some(payload(271_828));
+            assert!(length(&fine(tests.unary_call(&request).await).payload) == 314_159, "another size");
+        }
+        "client_streaming" => {
+            let talk = fine(tests.streaming_input_call().await);
+            for size in REQUESTS {
+                let mut request = StreamingInputCallRequest::new();
+                request.payload = Some(payload(size));
+                assert!(talk.send(&request).await.is_ok(), "a request wasn't sent");
+            }
+            assert!(fine(talk.finish().await).aggregated_payload_size == 74_922, "another sum");
+        }
+        "server_streaming" => {
+            let replies = fine(tests.streaming_output_call(&wants(&REPLIES)).await);
+            for size in REPLIES {
+                assert!(length(&fine(replies.next().await).expect("no reply").payload) == size as usize, "another size");
+            }
+            assert!(fine(replies.next().await).is_none(), "more replies");
+        }
+        "ping_pong" => {
+            let talk = fine(tests.full_duplex_call().await);
+            for turn in 0..4 {
+                let mut request = wants(&[REPLIES[turn]]);
+                request.payload = Some(payload(REQUESTS[turn]));
+                assert!(talk.send(&request).await.is_ok(), "a request wasn't sent");
+                assert!(length(&fine(talk.next().await).expect("no reply").payload) == REPLIES[turn] as usize, "another size");
+            }
+            assert!(talk.end().await.is_ok(), "the end wasn't sent");
+            assert!(fine(talk.next().await).is_none(), "more replies");
+        }
+        "empty_stream" => {
+            let talk = fine(tests.full_duplex_call().await);
+            assert!(talk.end().await.is_ok(), "the end wasn't sent");
+            assert!(fine(talk.next().await).is_none(), "a reply");
+        }
+        "timeout_on_sleeping_server" => {
+            // The time may be over before the call has begun.
+            let ended = match tests.full_duplex_call().await {
+                Err(status) => Err(status),
+                Ok(talk) => {
+                    let mut request = wants(&[31_415]);
+                    request.payload = Some(payload(27_182));
+                    let _ = talk.send(&request).await;
+                    match talk.next().await {
+                        Ok(_) => talk.next().await,
+                        Err(status) => Err(status),
+                    }
+                }
+            };
+            fails(ended, Code::DeadlineExceeded);
+        }
+        "cancel_after_begin" => {
+            let talk = fine(tests.streaming_input_call().await);
+            talk.call().cancel();
+            fails(talk.finish().await, Code::Cancelled);
+        }
+        "cancel_after_first_response" => {
+            let talk = fine(tests.full_duplex_call().await);
+            let mut request = wants(&[31_415]);
+            request.payload = Some(payload(27_182));
+            assert!(talk.send(&request).await.is_ok(), "a request wasn't sent");
+            assert!(fine(talk.next().await).is_some(), "no reply");
+            talk.call().cancel();
+            fails(talk.next().await, Code::Cancelled);
+        }
+        "status_code_and_message" | "special_status_message" => {
+            let text = if case == "status_code_and_message" {
+                "test status message"
+            } else {
+                "\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n"
+            };
+            let mut wanted = EchoStatus::new();
+            wanted.code = 2;
+            wanted.message.push_str(text);
+            let mut again = EchoStatus::new();
+            again.code = 2;
+            again.message.push_str(text);
+            let mut request = SimpleRequest::new();
+            request.response_status = Some(wanted);
+            let status = fails(tests.unary_call(&request).await, Code::Unknown);
+            assert!(status.message[..] == *text.as_bytes(), "another message");
+            let talk = fine(tests.full_duplex_call().await);
+            let mut request = wants(&[]);
+            request.response_status = Some(again);
+            assert!(talk.send(&request).await.is_ok(), "a request wasn't sent");
+            let _ = talk.end().await;
+            let status = fails(talk.next().await, Code::Unknown);
+            assert!(status.message[..] == *text.as_bytes(), "another message");
+        }
+        "custom_metadata" => {
+            let mut request = wants(&[314_159]);
+            request.payload = Some(payload(271_828));
+            let talk = fine(tests.full_duplex_call().await);
+            assert!(talk.send(&request).await.is_ok(), "a request wasn't sent");
+            let _ = talk.end().await;
+            assert!(length(&fine(talk.next().await).expect("no reply").payload) == 314_159, "another size");
+            assert!(fine(talk.next().await).is_none(), "more replies");
+            try_metadata(talk.call()).await;
+        }
+        "unimplemented_method" => {
+            fails(tests.unimplemented_call(&Empty::new()).await, Code::Unimplemented);
+        }
+        "unimplemented_service" => {
+            let other = UnimplementedServiceClient { caller: Client::new(channel) };
+            fails(other.unimplemented_call(&Empty::new()).await, Code::Unimplemented);
+        }
+        _ => panic!("there is no such case"),
+    }
+}
+
+/// One call of `fuzz`. It prints the status, its message, and the sizes of the replies before it.
+#[partial]
+#[unconfined]
+async fn hear(channel: Channel<Looks>, name: usize) {
+    // The server never ends the calls that say how little time they have.
+    let time = if name % 16 == 15 { Duration::from_millis(150) } else { Duration::from_secs(60 * 60 * 24 * 365 * 10) };
+    let mut caller = Client::new(channel).with_time(time);
+    let id = std::format!("{name}");
+    assert!(caller.add(b"x-id", id.as_bytes()), "the metadata was refused");
+    let tests: Tests = TestServiceClient { caller };
+    let mut sizes = String::new();
+    let status = match tests.full_duplex_call().await {
+        Err(status) => status,
+        Ok(talk) => {
+            let mut request = wants(&[]);
+            request.payload = Some(payload(name * 100));
+            let _ = talk.send(&request).await;
+            loop {
+                match talk.next().await {
+                    Ok(Some(reply)) => sizes.push_str(&std::format!(" {}", length(&reply.payload))),
+                    Ok(None) => break Status::new(Code::Fine, ""),
+                    Err(status) => {
+                        assert!(talk.next().await.is_err(), "a call went on after its status");
+                        break status;
+                    }
+                }
+            }
+        }
+    };
+    let mut text = String::new();
+    for byte in &status.message {
+        text.push_str(&std::format!("{byte:02x}"));
+    }
+    println!("{name} {} x{text}{sizes}", status.code.number());
+}
+
+/// Makes this many calls, 30 at once.
+#[unconfined]
+fn fuzz(channel: &Channel<Looks>, calls: usize) {
+    let mut threads = Vec::new();
+    for first in 0..30 {
+        let channel = channel.clone();
+        threads.push(thread::spawn(move || {
+            let mut name = first;
+            while name < calls {
+                run(hear(channel.clone(), name));
+                name += 30;
+            }
+        }));
+    }
+    for thread in threads {
+        thread.join();
+    }
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    let port: u16 = arguments[1].parse().unwrap();
+    let (requests, connection) = client::connect(Socket::connect(port).expect("no connection"));
+    let connection = thread::spawn(move || run(connection.run()));
+    let channel = Channel::new(requests, Looks, String::from("127.0.0.1"));
+    if arguments[2] == "fuzz" {
+        fuzz(&channel, arguments[3].parse().unwrap());
+        drop(channel);
+        // Some of the servers end the connection with an error.
+        let _ = connection.join();
+        return;
+    }
+    run(try_case(channel, &arguments[2]));
+    assert!(connection.join().is_ok(), "the connection ended with an error");
+    println!("ok {}", arguments[2]);
+}

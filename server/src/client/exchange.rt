@@ -1,0 +1,243 @@
+//! The two bodies of one call, as a client has them.
+
+ghost { from Rattle.grpc_core.types use Open };
+
+use crate::client::alarm::Alarm;
+use crate::client::hearing::{Hearing, Said};
+use crate::metadata::Metadata;
+use crate::outflow::poll_push;
+use crate::status::Status;
+use grpc_core::outgoing::Outgoing;
+use grpc_core::status::Code;
+use protobuf::service::Closed;
+use rattle_h2::client::{Answer, Requests};
+use rattle_h2::{Body, BodyWriter};
+use std::task::{Context, Poll};
+use std::vec::Vec;
+
+/// REFUSED_STREAM (RFC 9113, 7): the server has done nothing with the request.
+const REFUSED: u32 = 7;
+
+/// The half of the stream that the server writes.
+#[derive(Drop)]
+enum Reader {
+    Head(Answer),
+    Body(Body),
+    Gone,
+}
+
+#[derive(Drop)]
+pub(crate) struct Exchange {
+    reader: Reader,
+    writer: Option<BodyWriter>,
+    /// To know whether the whole connection is over.
+    requests: Requests,
+    hearing: Hearing,
+    outgoing: Outgoing,
+    /// One for each half, since two tasks can wait for them.
+    late_reader: Alarm,
+    late_writer: Alarm,
+    /// Why the replies can't be used. It counts more than the server's status.
+    fault: Option<Status>,
+    is_untouched: bool,
+    ghost open: { outgoing.phase ≡ Open },
+}
+
+impl Exchange {
+    pub(crate) fn new(
+        answer: Answer,
+        writer: BodyWriter,
+        requests: Requests,
+        most: u32,
+        late_reader: Alarm,
+        late_writer: Alarm,
+    ) -> Exchange {
+        let mut outgoing = Outgoing::new();
+        outgoing.open();
+        Exchange {
+            reader: Reader::Head(answer),
+            writer: Some(writer),
+            requests,
+            hearing: Hearing::new(most),
+            outgoing,
+            late_reader,
+            late_writer,
+            fault: None,
+            is_untouched: false,
+        }
+    }
+
+    /// Lets go of the stream. If the server isn't done with it, that gives the call up.
+    #[partial]
+    #[unconfined]
+    fn let_go(&mut self) {
+        self.reader = Reader::Gone;
+        self.writer = None;
+    }
+
+    /// The next message, or `None` if the call went well and is over. After `Closed` there is a status.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Option<Vec<u8>>, Closed>> {
+        if self.fault.is_some() {
+            return Poll::Ready(Err(Closed));
+        }
+        loop {
+            match self.hearing.next() {
+                Said::Got(message) => return Poll::Ready(Ok(Some(message))),
+                Said::Over => {
+                    self.let_go();
+                    let is_fine = match self.hearing.ended() {
+                        Some(status) => status.code == Code::Fine,
+                        None => false,
+                    };
+                    return Poll::Ready(if is_fine { Ok(None) } else { Err(Closed) });
+                }
+                Said::Wait => {}
+            }
+            if self.poll_hear(context).is_pending() {
+                return Poll::Pending;
+            }
+        }
+    }
+
+    /// Hears one more thing from the server, or that the time is over.
+    #[partial]
+    #[unconfined]
+    fn poll_hear(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        match std::mem::replace(&mut self.reader, Reader::Gone) {
+            Reader::Head(mut answer) => match answer.poll_response(context) {
+                Poll::Pending => {
+                    self.reader = Reader::Head(answer);
+                    return self.poll_late(context);
+                }
+                Poll::Ready(Ok(response)) => {
+                    let body = answer.into_body();
+                    self.hearing.head(&response.fields, body.is_empty());
+                    self.reader = Reader::Body(body);
+                }
+                Poll::Ready(Err(reset)) => {
+                    self.is_untouched = reset.code == REFUSED;
+                    let is_lost = self.requests.is_over();
+                    self.hearing.cut(reset.code, is_lost);
+                }
+            },
+            Reader::Body(mut body) => match body.poll_next(context) {
+                Poll::Pending => {
+                    self.reader = Reader::Body(body);
+                    return self.poll_late(context);
+                }
+                Poll::Ready(Ok(Some(part))) => {
+                    self.hearing.push(&part);
+                    self.reader = Reader::Body(body);
+                }
+                Poll::Ready(Ok(None)) => {
+                    let trailers = body.take_trailers().unwrap_or(Vec::new());
+                    self.hearing.end(&trailers);
+                }
+                Poll::Ready(Err(reset)) => {
+                    let is_lost = self.requests.is_over();
+                    self.hearing.cut(reset.code, is_lost);
+                }
+            },
+            // Nothing more can come, so the call ends.
+            Reader::Gone => self.hearing.stop(Code::Cancelled, "the call was given up"),
+        }
+        Poll::Ready(())
+    }
+
+    #[partial]
+    #[unconfined]
+    fn poll_late(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        if self.late_reader.poll(context).is_pending() {
+            return Poll::Pending;
+        }
+        self.hearing.stop(Code::DeadlineExceeded, "the call's time is over");
+        self.reader = Reader::Gone;
+        Poll::Ready(())
+    }
+
+    /// Waits for the head of the response, for its metadata.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_headers(&mut self, context: &mut Context<'_>) -> Poll<Metadata> {
+        while matches!(self.reader, Reader::Head(_)) {
+            if self.poll_hear(context).is_pending() {
+                return Poll::Pending;
+            }
+        }
+        Poll::Ready(self.hearing.headers().copy())
+    }
+
+    /// Puts a message behind the others, once those are sent.
+    pub(crate) fn add(&mut self, message: &[u8]) -> Result<(), Closed> {
+        if self.writer.is_some() && self.outgoing.add(message) { Ok(()) } else { Err(Closed) }
+    }
+
+    /// Sends what waits. It is ready when nothing does.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_flush(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        let Some(writer) = &self.writer else {
+            return Poll::Ready(Err(Closed));
+        };
+        match poll_push(&mut self.outgoing, writer, context) {
+            Poll::Pending if self.late_writer.poll(context).is_ready() => Poll::Ready(Err(Closed)),
+            other => other,
+        }
+    }
+
+    /// Says that no more messages come, once those before are sent.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_end(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        match self.poll_flush(context) {
+            Poll::Ready(Ok(())) => {}
+            other => return other,
+        }
+        let Some(writer) = &mut self.writer else {
+            return Poll::Ready(Err(Closed));
+        };
+        match writer.poll_end(context) {
+            Poll::Pending if self.late_writer.poll(context).is_ready() => Poll::Ready(Err(Closed)),
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(())) => {
+                self.writer = None;
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(_)) => Poll::Ready(Err(Closed)),
+        }
+    }
+
+    /// Gives the call up, for a reason that its status says.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn refuse(&mut self, status: Status) {
+        if self.fault.is_none() {
+            self.fault = Some(status);
+        }
+        self.let_go();
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn cancel(&mut self) {
+        self.hearing.stop(Code::Cancelled, "the call was cancelled");
+        self.let_go();
+    }
+
+    /// How the call ended. A program asks once a stream gave `Closed`.
+    pub(crate) fn status(&self) -> Status {
+        if let Some(fault) = &self.fault {
+            return fault.copy();
+        }
+        match self.hearing.ended() {
+            Some(status) => status.copy(),
+            None => Status::new(Code::Unknown, "the call isn't over"),
+        }
+    }
+
+    pub(crate) fn is_untouched(&self) -> bool {
+        self.is_untouched
+    }
+}

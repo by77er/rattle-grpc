@@ -1,0 +1,48 @@
+//! When a call's time is over.
+
+use rattle_service::Clock;
+use std::boxed::Box;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+type Sleep = Pin<Box<dyn Future<Output = ()> + Drop + Send>>;
+
+/// It sleeps only once somebody waits for it. Without a time it never rings.
+#[derive(Drop)]
+pub(crate) struct Alarm {
+    sleep: Option<Sleep>,
+    has_rung: bool,
+}
+
+impl Alarm {
+    #[partial]
+    #[unconfined]
+    pub(crate) fn new<C: Clock + Drop + Send + Sync + 'static>(clock: C, begun: Instant, time: Option<Duration>) -> Alarm {
+        let sleep: Option<Sleep> = match time {
+            None => None,
+            Some(time) => Some(Box::pin(async move {
+                clock.sleep(time.saturating_sub(begun.elapsed())).await;
+            })),
+        };
+        Alarm { sleep, has_rung: false }
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        if self.has_rung {
+            return Poll::Ready(());
+        }
+        let Some(sleep) = &mut self.sleep else {
+            return Poll::Pending;
+        };
+        if sleep.as_mut().poll(context).is_pending() {
+            return Poll::Pending;
+        }
+        self.sleep = None;
+        self.has_rung = true;
+        Poll::Ready(())
+    }
+}

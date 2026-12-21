@@ -11,5 +11,5 @@ rattle_proto_library(
     # Only a test uses it.
     proved = False,
     strip_import_prefix = "tests/interop/proto",
-    visibility = ["//tests/interop:__pkg__"],
+    visibility = ["//tests/interop:__subpackages__"],
 )

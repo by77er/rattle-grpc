@@ -1,0 +1,93 @@
+//! The client's end.
+//!
+//! A [`Channel`] is a service that starts calls on one connection, so layers can stand around it. A [`Client`] adds
+//! metadata and a time to a channel. The clients that `rattle_proto_library` generates are made from it.
+
+mod alarm;
+mod call;
+mod channel;
+mod exchange;
+mod hearing;
+
+pub use call::Call;
+pub use channel::{Channel, Opening};
+
+use crate::metadata::Metadata;
+use crate::status::Status;
+use protobuf::service::Caller;
+use rattle_service::Service;
+use std::future::Future;
+use std::task::{Context, Poll};
+use std::string::String;
+use std::time::Duration;
+
+/// What starts calls, with what each of them is given.
+#[derive(Drop)]
+pub struct Client<S> {
+    channel: S,
+    metadata: Metadata,
+    time: Option<Duration>,
+}
+
+impl<S: Service<Opening>> Client<S> {
+    pub fn new(channel: S) -> Client<S> {
+        Client { channel, metadata: Metadata::new(), time: None }
+    }
+
+    /// Each call may take this long in all.
+    pub fn with_time(mut self, time: Duration) -> Client<S> {
+        self.time = Some(time);
+        self
+    }
+
+    /// Adds metadata to each call. It is refused if it can't be sent.
+    pub fn add(&mut self, name: &[u8], value: &[u8]) -> bool {
+        self.metadata.add(name, value)
+    }
+}
+
+impl<S> Caller for Client<S>
+where
+    S: Service<Opening, Response = Call> + Sync,
+    S::Error: Into<Status> + Send,
+{
+    type Call = Call;
+    type Error = Status;
+    ghost ready = { λ self. (opening : _) → S-Service.accepts self.channel opening };
+
+    #[partial]
+    #[unconfined]
+    fn start(&self, path: &'static str) -> impl Future<Output = Result<Call, Status>> + Drop + Send {
+        let opening = Opening { path: String::from(path), metadata: self.metadata.copy(), time: self.time };
+        Started { calling: self.channel.call(opening) }
+    }
+}
+
+/// The channel's answer, with its error as a status.
+#[derive(Drop)]
+struct Started<F> {
+    pin calling: F,
+}
+
+impl<F, E> Future for Started<F>
+where
+    F: Future<Output = Result<Call, E>> + Drop + Send,
+    E: Into<Status> + Drop,
+{
+    type Output = Result<Call, Status>;
+
+    #[partial]
+    #[unconfined]
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<Result<Call, Status>> {
+
+        match self.calling.poll(context) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(call)) => Poll::Ready(Ok(call)),
+            Poll::Ready(Err(error)) => Poll::Ready(Err(error.into())),
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    fn finish(pin self) {}
+}

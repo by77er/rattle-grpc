@@ -18,6 +18,7 @@ INCOMING, OUTGOING, STATUS = "core/src/incoming.rt", "core/src/outgoing.rt", "co
 TIMEOUT, BASE64 = "core/src/timeout.rt", "core/src/base64.rt"
 ANSWER = "core/src/answer.rt"
 EXCHANGE, UNTIL = "server/src/exchange.rt", "server/src/until.rt"
+HEARING = "server/src/client/hearing.rt"
 
 # What it breaks, the file, the text to replace, and the new text.
 MUTATIONS = [
@@ -47,13 +48,17 @@ MUTATIONS = [
     ("a wrong symbol is read as zero", BASE64, "a >= 64 || b >= 64 || c >= 64 || d >= 64", "a >= 64 || b >= 64 || c >= 64"),
     ("the last byte is lost", BASE64, "        out.push(c % 4 * 64 + d);\n", ""),
     ("the end of a text is lost", BASE64, "        out.push(put_symbol(left[1] % 16 * 4));\n", ""),
-    ("a reply goes out before the head", EXCHANGE, "                self.outgoing.open();\n", ""),
+    ("a reply goes out before the head", EXCHANGE, "            self.outgoing.open();\n", ""),
     ("a cut call looks as if it had ended well", EXCHANGE, "(End::Cut, Writer::Body(body)) => Last::Reset(body)", "(End::Cut, Writer::Body(body)) => Last::Trailers(body)"),
     ("a chosen end isn't sent", EXCHANGE, "        (End::After, Writer::Body(body)) => Last::Trailers(body),", "        (End::After, writer) => Last::Nothing(writer),"),
-    ("more is counted as sent than there is", EXCHANGE, "count.min(length)", "count"),
+    ("more is counted as sent than there is", "server/src/outflow.rt", "count.min(length)", "count"),
     ("a call is late though its clock runs", UNTIL, "                    Poll::Pending => Poll::Pending,", "                    Poll::Pending => Poll::Ready(Ended::Late),"),
     ("a call is late though the client gave it up", UNTIL, "Poll::Ready(()) => Poll::Ready(Ended::Canceled)", "Poll::Ready(()) => Poll::Ready(Ended::Late)"),
     # What a client is told
+    ("a server's status may make the client panic", HEARING, 'let code = Code::read(find(fields, b"grpc-status")?);', 'let code = Code::read(find(fields, b"grpc-status").unwrap());'),
+    ("a status from the server is taken for another code", HEARING, "Some(given) if given.code == code => given,", "Some(given) => given,"),
+    ("a call that went well is told a second status", HEARING, "            Told::Nothing => Said::Over,", "            Told::Nothing => {\n                self.ended = Some(Status::new(Code::Unknown, \"\"));\n                Said::Over\n            }"),
+    ("a lost connection looks like a call that went well", HEARING, "if is_lost { Code::Unavailable } else", "if is_lost { Code::Fine } else"),
     ("a response without a status went well", ANSWER, "None => Code::Unknown,\n        });", "None => Code::Fine,\n        });"),
     ("a head without a status went well", ANSWER, "None => Phase::Closed(of_http(http_status)),", "None => Phase::Closed(Code::Fine),"),
     ("another kind of response is read as gRPC's", ANSWER, "http_status == 200 && is_grpc", "http_status == 200"),

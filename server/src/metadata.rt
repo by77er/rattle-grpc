@@ -30,11 +30,15 @@ fn is_text(value: &[u8]) -> bool {
 }
 
 impl Metadata {
+    #[total]
+    #[never_panics]
     pub fn new() -> Metadata {
         Metadata { fields: Vec::new() }
     }
 
     /// The program's part of these fields.
+    #[total]
+    #[never_panics]
     pub(crate) fn of(fields: &[Field]) -> Metadata {
         let mut own = Vec::new();
         for field in fields {
@@ -64,6 +68,12 @@ impl Metadata {
     /// Adds a field that isn't the program's.
     pub(crate) fn add_own(&mut self, name: &[u8], value: &[u8]) {
         self.fields.push(Field { name: name.to_vec(), value: value.to_vec() });
+    }
+
+    pub(crate) fn copy(&self) -> Metadata {
+        let mut fields = Vec::new();
+        self.put(&mut fields);
+        Metadata { fields }
     }
 
     /// The first value with this name. It gives none if a binary one isn't in base64.

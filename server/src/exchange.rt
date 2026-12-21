@@ -3,13 +3,14 @@
 ghost { from Rattle.rattle_grpc.specs.Exchanges use Fits, InStep, IsLast };
 
 use crate::metadata::Metadata;
+use crate::outflow::poll_push;
 use crate::status::{Status, field};
 use grpc_core::incoming::{Incoming, Next};
 use grpc_core::outgoing::{End, Outgoing};
 use grpc_core::status::Code;
 use protobuf::service::Closed;
 use rattle_h2::fault::CANCEL;
-use rattle_h2::{Body, Field, Response, ResponseBody};
+use rattle_h2::{Body, BodyWriter, Field, Response};
 use std::task::{Context, Poll};
 use std::vec::Vec;
 
@@ -17,7 +18,7 @@ use std::vec::Vec;
 #[derive(Drop)]
 enum Writer {
     Head(Response),
-    Body(ResponseBody),
+    Body(BodyWriter),
     Gone,
 }
 
@@ -42,9 +43,9 @@ enum Last {
     /// Send a head with the status, and no body.
     Only(Response),
     /// Send trailers with the status.
-    Trailers(ResponseBody),
+    Trailers(BodyWriter),
     /// Reset the stream.
-    Reset(ResponseBody),
+    Reset(BodyWriter),
     /// The client is gone, or the call had ended.
     Nothing(Writer),
 }
@@ -120,29 +121,23 @@ impl Exchange {
     #[partial]
     #[unconfined]
     pub(crate) fn poll_flush(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Closed>> {
-        while self.outgoing.rest().len() > 0 {
-            if matches!(self.writer, Writer::Head(_)) {
-                let head = self.head();
-                self.outgoing.open();
-                if let Writer::Head(response) = std::mem::replace(&mut self.writer, Writer::Gone) {
-                    match response.send(&head) {
-                        Ok(body) => self.writer = Writer::Body(body),
-                        Err(_) => return Poll::Ready(Err(Closed)),
-                    }
+        if self.outgoing.rest().len() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+        if matches!(self.writer, Writer::Head(_)) {
+            let head = self.head();
+            self.outgoing.open();
+            if let Writer::Head(response) = std::mem::replace(&mut self.writer, Writer::Gone) {
+                match response.send(&head) {
+                    Ok(body) => self.writer = Writer::Body(body),
+                    Err(_) => return Poll::Ready(Err(Closed)),
                 }
             }
-            let Writer::Body(body) = &self.writer else {
-                return Poll::Ready(Err(Closed));
-            };
-            let rest = self.outgoing.rest();
-            let length = rest.len();
-            match body.poll_send(context, rest) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Ok(count)) => self.outgoing.sent(count.min(length)),
-                Poll::Ready(Err(_)) => return Poll::Ready(Err(Closed)),
-            }
         }
-        Poll::Ready(Ok(()))
+        match &self.writer {
+            Writer::Body(body) => poll_push(&mut self.outgoing, body, context),
+            _ => Poll::Ready(Err(Closed)),
+        }
     }
 
     /// Is ready once the client has given up the call, or its connection is over.
