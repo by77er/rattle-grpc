@@ -1,0 +1,49 @@
+-- Shapes: wire types are small, and what one item of a packed value does.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Value, bytes, fixed32, fixed64, group, kind_of, value_in, varint
+from Rattle.protobuf.specs.Lemmas.Fields use value-less
+from Rattle.protobuf.specs.Readings use Reading, item
+from Rattle.protobuf.specs.Shapes use read_run, run_on
+from RattleGenerated.Prelude use None, Option, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List
+from std.Path use refl
+
+pub kind-small : (value : Value) → kind_of value < 8
+kind-small (varint _) = omega
+kind-small (fixed64 _) = omega
+kind-small (bytes _) = omega
+kind-small group = omega
+kind-small (fixed32 _) = omega
+
+mod _ {A : Type 0} (kind : ℕ) (read : Value → Reading A) where
+  -- With as much fuel as there are bytes.
+  abbrev pub run_onward : List A → List ℕ → Reading (List A)
+  run_onward items from = read_run kind read (length from) items from
+
+  pub run-enough : (fuel more : ℕ) (items : List A) (from : List ℕ)
+      → length from ≤ fuel → length from ≤ more → read_run kind read fuel items from ≡ read_run kind read more items from
+  unfolding read_run
+  run-enough zero zero items from a b = refl
+  run-enough zero (suc more) items from a b = grind
+  run-enough (suc fuel) zero items from a b = grind
+  run-enough (suc fuel) (suc more) items from a b = grind (run-enough fuel more, value-less kind from)
+
+  run_on_enough : (fuel : ℕ) (items : List A) (from : List ℕ) (found : Option (Value × List ℕ))
+      → length from ≤ suc fuel → value_in kind from ≡ found
+      → run_on read (read_run kind read fuel) items found ≡ run_on read run_onward items found
+  run_on_enough fuel items from None a is = refl
+  run_on_enough fuel items from (Some (value, rest)) a is =
+      grind (run-enough fuel (length rest), value-less kind from value rest is)
+
+  run_once_at : (fuel : ℕ) (items : List A) (from : List ℕ) → length from ≤ fuel
+      → read_run kind read fuel items from
+        ≡ cond (eqb (length from) 0) (item items) (run_on read run_onward items (value_in kind from))
+  unfolding read_run
+  run_once_at zero items from a = grind
+  run_once_at (suc fuel) items from a = grind (run_on_enough fuel items from (value_in kind from) a refl)
+
+  pub run-once : (items : List A) (from : List ℕ)
+      → run_onward items from ≡ cond (eqb (length from) 0) (item items) (run_on read run_onward items (value_in kind from))
+  run-once items from = run_once_at (length from) items from omega

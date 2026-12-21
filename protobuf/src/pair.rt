@@ -57,6 +57,8 @@ impl<A: Drop, B: Drop, K: Codec<A>, V: Codec<B>> Codec<(A, B)> for Pair<K, V> {
         varint::put(out, size_one::<A, K>(1, &item.0).saturating_add(size_one::<B, V>(2, &item.1)));
         put_one::<A, K>(1, &item.0, out);
         put_one::<B, V>(2, &item.1, out);
+        // For the proof: `out` has under 2^63 bytes, so the size above is exact.
+        let _ = out.len();
     }
 
     fn read(slot: &mut (A, B), value: &Value<'_>, depth: u32) -> Result<bool, DecodeError> {

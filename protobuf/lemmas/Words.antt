@@ -1,0 +1,11 @@
+-- Words of a fixed size: their length, and that each is read as it was written.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Words use little, word_of
+from RattleGenerated.Prelude use drop, length, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌
+from std.List use List, ◌++◌
+from std.Path use refl
+
+pub little-length : (size word : ℕ) → length (little size word) ≡ size
+unfolding little
+little-length zero word = refl
+little-length (suc size) word = grind (little-length size (word / 256))

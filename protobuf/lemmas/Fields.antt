@@ -1,0 +1,79 @@
+-- Fields: that reading one uses up bytes, and how much fuel is enough.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Skip, Value, as_group, field_in, field_step, Field, group_after, group_onward, group_past, group_step, tag_in, value_in
+from Rattle.protobuf.specs.Varints use varint_in
+from RattleGenerated.Prelude use None, Option, Some, drop, false, length, true, ℕ, ◌%◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌&&◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond
+from native.List use length-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌
+
+pub varint-shorter : (left : ℕ) (from : List ℕ) (value : ℕ) (rest : List ℕ)
+    → varint_in left from ≡ Some (value, rest) → length rest < length from
+unfolding varint_in
+varint-shorter zero from value rest is = grind only is
+varint-shorter (suc left) [] value rest is = grind only is
+varint-shorter (suc left) (first ∷ from) value rest is = grind (varint-shorter left from)
+
+pub tag-shorter : (from : List ℕ) (number kind : ℕ) (rest : List ℕ)
+    → tag_in from ≡ Some (number, kind, rest) → length rest < length from
+unfolding tag_in
+tag-shorter from number kind rest is = grind (varint-shorter 10 from)
+
+pub tag-none : tag_in [] ≡ None
+unfolding tag_in varint_in
+tag-none = refl
+
+pub value-shorter : (kind : ℕ) (from : List ℕ) (value : Value) (rest : List ℕ)
+    → value_in kind from ≡ Some (value, rest) → length rest ≤ length from
+unfolding value_in
+value-shorter kind from value rest is = grind (varint-shorter 10 from, length-drop)
+
+pub value-less : (kind : ℕ) (from : List ℕ) (value : Value) (rest : List ℕ)
+    → value_in kind from ≡ Some (value, rest) → length rest < length from
+unfolding value_in
+value-less kind from value rest is = grind (varint-shorter 10 from, length-drop)
+
+pub group-shorter : (fuel depth number : ℕ) (from rest : List ℕ)
+    → group_after fuel depth number from ≡ Some rest → length rest < length from
+unfolding group_after
+group-shorter zero depth number from rest is = grind only is
+group-shorter (suc fuel) depth number from rest is =
+    grind (group-shorter fuel, tag-shorter from, value-shorter)
+
+pub group-enough : (fuel more depth number : ℕ) (from : List ℕ)
+    → length from ≤ fuel → length from ≤ more → group_after fuel depth number from ≡ group_after more depth number from
+unfolding group_after
+group-enough zero zero depth number from a b = refl
+group-enough zero (suc more) depth number from a b = grind (tag-shorter from)
+group-enough (suc fuel) zero depth number from a b = grind (tag-shorter from)
+group-enough (suc fuel) (suc more) depth number from a b =
+    grind (group-enough fuel more, group-shorter fuel, group-shorter more, tag-shorter from, value-shorter)
+
+abbrev pub skip : Skip
+skip depth number from = group_after (length from) depth number from
+
+once_found : (fuel depth number : ℕ) (from : List ℕ) (its_number kind : ℕ) (rest : List ℕ)
+    → length from ≤ suc fuel → tag_in from ≡ Some (its_number, kind, rest)
+    → group_step (group_after fuel) depth number (Some (its_number, kind, rest))
+      ≡ group_step skip depth number (Some (its_number, kind, rest))
+once_found fuel depth number from its_number kind rest a is =
+    grind (group-enough fuel, group-shorter fuel, tag-shorter from its_number kind rest is, value-shorter kind rest)
+
+once_with : (fuel depth number : ℕ) (from : List ℕ) (found : Option (ℕ × ℕ × List ℕ))
+    → length from ≤ suc fuel → tag_in from ≡ found
+    → group_step (group_after fuel) depth number found ≡ group_step skip depth number found
+once_with fuel depth number from None a is = refl
+once_with fuel depth number from (Some (its_number, kind, rest)) a is =
+    once_found fuel depth number from its_number kind rest a is
+
+once_at : (fuel depth number : ℕ) (from : List ℕ) → length from ≤ fuel
+    → group_after fuel depth number from ≡ group_step skip depth number (tag_in from)
+unfolding group_after
+once_at zero depth number from a = grind (tag-shorter from)
+once_at (suc fuel) depth number from a = once_with fuel depth number from (tag_in from) a refl
+
+-- One tag, and then as before.
+pub group-once : (depth number : ℕ) (from : List ℕ) → skip depth number from ≡ group_step skip depth number (tag_in from)
+group-once depth number from = once_at (length from) depth number from omega

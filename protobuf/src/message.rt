@@ -2,7 +2,7 @@
 
 ghost { from Rattle.protobuf.specs.Fields use capped, field_seen };
 ghost { use Rattle.protobuf.specs.Fields as fields };
-ghost { from Rattle.protobuf.specs.Messages use merged, same_state };
+ghost { from Rattle.protobuf.specs.Messages use decoded, is_result, merged, same_state };
 
 use std::boxed::Box;
 use std::vec::Vec;
@@ -58,13 +58,17 @@ pub fn merge<M: Message>(message: &mut M, bytes: &[u8], depth: u32) -> Result<()
 }
 
 /// The message that `bytes` holds, within the usual limits.
-pub fn decode<M: Message>(bytes: &[u8]) -> Result<M, DecodeError> {
+pub fn decode<M: Message>(bytes: &[u8]) -> Result<M, DecodeError>
+    ensures { is_result result (decoded M-Message.step M-Message.empty 2147483647 100 bytes.now) }
+{
     decode_within(bytes, MOST_BYTES, MOST_LEVELS)
 }
 
 /// The message that `bytes` holds, if it has up to `most_bytes` bytes, and messages and groups nest up to
 /// `most_levels` levels in it.
-pub fn decode_within<M: Message>(bytes: &[u8], most_bytes: usize, most_levels: u32) -> Result<M, DecodeError> {
+pub fn decode_within<M: Message>(bytes: &[u8], most_bytes: usize, most_levels: u32) -> Result<M, DecodeError>
+    ensures { is_result result (decoded M-Message.step M-Message.empty most_bytes most_levels bytes.now) }
+{
     if bytes.len() > most_bytes {
         return Err(DecodeError::TooLong);
     }
@@ -110,7 +114,9 @@ impl<M: Message> Codec<M> for Nested {
 
     fn put(item: &M, out: &mut Vec<u8>) {
         varint::put(out, item.encoded_len());
-        item.put(out)
+        item.put(out);
+        // For the proof: `out` has under 2^63 bytes, so the size above is exact.
+        let _ = out.len();
     }
 
     fn read(slot: &mut M, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError> {

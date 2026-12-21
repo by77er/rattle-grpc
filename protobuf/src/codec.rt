@@ -1,6 +1,6 @@
 //! How the items of a field are written, whatever their type.
 
-ghost { from Rattle.protobuf.specs.Fields use Value, capped, payload, value_seen };
+ghost { from Rattle.protobuf.specs.Fields use Value, capped, kind_of, payload, value_seen };
 ghost { from Rattle.protobuf.specs.Readings use Reading, same_slot };
 
 use std::vec::Vec;
@@ -29,7 +29,8 @@ pub trait Codec<T: Drop> {
         ensures { result ≡ left_out item.now };
 
     fn kind() -> u32
-        ensures { result ≡ its_kind };
+        ensures { result ≡ its_kind }
+        ensures of_each { (it : T) → kind_of (value_of it) ≡ its_kind };
 
     /// The size of the value without its tag, or `u64::MAX` if it is larger.
     fn size(item: &T) -> u64

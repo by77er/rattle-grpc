@@ -1,5 +1,6 @@
 from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.protobuf.specs.Lemmas.Words use little-length
 from std.List use append-nil, append_assoc
 
 -- For code that pushes several items to a list.
-pub ruleset lists = (with_elements, append_assoc, append-nil)
+pub ruleset lists = (with_elements, append_assoc, append-nil, little-length)

@@ -1,2 +1,16 @@
 pub mod Rules
 pub from Rattle.protobuf.crate.proofs.Rules use lists as default_tactic
+pub mod Varints
+pub from Varints use *
+pub mod Words
+pub from Words use *
+pub mod Fields
+pub from Fields use *
+pub mod Messages
+pub from Messages use *
+pub mod Shapes
+pub from Shapes use *
+pub mod Scalars
+pub from Scalars use *
+pub mod Pairs
+pub from Pairs use *

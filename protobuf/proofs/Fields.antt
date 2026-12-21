@@ -1,0 +1,122 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fields {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    field-skip_group-returns-in_err-tag-goal, field-skip_group-returns-then-number-number-goal, field-skip_group-returns-then-kind-eq4-goal, field-skip_group-returns-then-depth-eq0-goal, field-skip_group-returns-in_err-left-goal, field-skip_group-returns-in_err-after-goal, field-skip_group-loop-left-preserved-goal, field-skip_group-loop-left-smaller-goal, field-skip_group-returns-goal, field-read-returns-in_err-tag-goal, field-read-returns-then-depth-eq0-goal, field-read-returns-in_err-after-goal, field-read-overflow_sub-result-goal, field-read-returns-then-kind-eq3-goal, field-read-returns-in_err-value-goal, field-read-overflow_sub-result-2-goal, field-read-returns-goal,
+    field-read_tag-returns-goal, field-read_tag-returns-in-None-goal, field-read_tag-returns-then-kind-gt5-goal,
+    field-read_value-returns-goal, field-read_value-returns-then-kind-eq0-goal,
+    field-read_value-returns-then-kind-eq1-goal, field-read_value-returns-then-kind-eq2-goal,
+    field-read_value-returns-then-kind-eq5-goal, field-read_value-returns-then-len-lt4-goal,
+    field-read_value-returns-then-len-lt8-goal, field-read_value-returns-then-size-len-goal
+from Rattle.protobuf.specs.Fields use field_in, tag_in, value_in
+from Rattle.protobuf.specs.Lemmas.Fields use group-once, group-shorter, tag-none, tag-shorter, value-shorter
+
+pub field-read_tag-returns-in-None : field-read_tag-returns-in-None-goal
+unfolding tag_in
+field-read_tag-returns-in-None known = grind_qf
+
+pub field-read_tag-returns-then-kind-gt5 : field-read_tag-returns-then-kind-gt5-goal
+unfolding tag_in
+field-read_tag-returns-then-kind-gt5 known = grind_qf
+
+pub field-read_tag-returns : field-read_tag-returns-goal
+unfolding tag_in
+field-read_tag-returns known = grind_qf
+
+pub field-read_value-returns-then-kind-eq0 : field-read_value-returns-then-kind-eq0-goal
+unfolding value_in
+field-read_value-returns-then-kind-eq0 known = grind_qf
+
+pub field-read_value-returns-then-len-lt8 : field-read_value-returns-then-len-lt8-goal
+unfolding value_in
+field-read_value-returns-then-len-lt8 known = grind_qf
+
+pub field-read_value-returns-then-kind-eq1 : field-read_value-returns-then-kind-eq1-goal
+unfolding value_in
+field-read_value-returns-then-kind-eq1 known = grind_qf
+
+pub field-read_value-returns-then-size-len : field-read_value-returns-then-size-len-goal
+unfolding value_in
+field-read_value-returns-then-size-len known = grind_qf
+
+pub field-read_value-returns-then-kind-eq2 : field-read_value-returns-then-kind-eq2-goal
+unfolding value_in
+field-read_value-returns-then-kind-eq2 known = grind_qf
+
+pub field-read_value-returns-then-len-lt4 : field-read_value-returns-then-len-lt4-goal
+unfolding value_in
+field-read_value-returns-then-len-lt4 known = grind_qf
+
+pub field-read_value-returns-then-kind-eq5 : field-read_value-returns-then-kind-eq5-goal
+unfolding value_in
+field-read_value-returns-then-kind-eq5 known = grind_qf
+
+pub field-read_value-returns : field-read_value-returns-goal
+unfolding value_in
+field-read_value-returns known = grind_qf
+
+pub field-skip_group-returns-in_err-tag : field-skip_group-returns-in_err-tag-goal
+field-skip_group-returns-in_err-tag known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-returns-then-number-number : field-skip_group-returns-then-number-number-goal
+field-skip_group-returns-then-number-number known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-returns-then-kind-eq4 : field-skip_group-returns-then-kind-eq4-goal
+field-skip_group-returns-then-kind-eq4 known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-returns-then-depth-eq0 : field-skip_group-returns-then-depth-eq0-goal
+field-skip_group-returns-then-depth-eq0 known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-returns-in_err-left : field-skip_group-returns-in_err-left-goal
+field-skip_group-returns-in_err-left known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-returns-in_err-after : field-skip_group-returns-in_err-after-goal
+field-skip_group-returns-in_err-after known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-loop-left-preserved : field-skip_group-loop-left-preserved-goal
+field-skip_group-loop-left-preserved known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant)
+
+pub field-skip_group-loop-left-smaller : field-skip_group-loop-left-smaller-goal
+field-skip_group-loop-left-smaller known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-skip_group-returns : field-skip_group-returns-goal
+field-skip_group-returns known =
+    let once = group-once known.args.depth known.args.number known.loop-left.left.now in grind (once, known.loop-left.invariant, tag-none)
+
+pub field-read-returns-in_err-tag : field-read-returns-in_err-tag-goal
+unfolding field_in
+field-read-returns-in_err-tag known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-returns-then-depth-eq0 : field-read-returns-then-depth-eq0-goal
+unfolding field_in
+field-read-returns-then-depth-eq0 known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-returns-in_err-after : field-read-returns-in_err-after-goal
+unfolding field_in
+field-read-returns-in_err-after known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-overflow_sub-result : field-read-overflow_sub-result-goal
+unfolding field_in
+field-read-overflow_sub-result known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-returns-then-kind-eq3 : field-read-returns-then-kind-eq3-goal
+unfolding field_in
+field-read-returns-then-kind-eq3 known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-returns-in_err-value : field-read-returns-in_err-value-goal
+unfolding field_in
+field-read-returns-in_err-value known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-overflow_sub-result-2 : field-read-overflow_sub-result-2-goal
+unfolding field_in
+field-read-overflow_sub-result-2 known = grind (group-shorter, tag-shorter, value-shorter)
+
+pub field-read-returns : field-read-returns-goal
+unfolding field_in
+field-read-returns known = grind (group-shorter, tag-shorter, value-shorter)

@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Messages {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    message-impl-Codec-M-for-Nested-put-returns-goal, message-merge-loop-left-preserved-goal,
+    message-merge-loop-left-smaller-goal, message-merge-returns-goal, message-merge-returns-in_err-field-goal,
+    message-merge-returns-in_err-merge_field-goal
+from Rattle.protobuf.specs.Lemmas.Messages use field-shorter, merged-once
+from native.List use length-append
+from std.List use append_assoc
+
+pub message-merge-returns-in_err-field : message-merge-returns-in_err-field-goal
+message-merge-returns-in_err-field generics known =
+    let once = merged-once (generics.M-Message.step known.args.depth) known.args.depth known.loop-left.message known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub message-merge-returns-in_err-merge_field : message-merge-returns-in_err-merge_field-goal
+message-merge-returns-in_err-merge_field generics known =
+    let once = merged-once (generics.M-Message.step known.args.depth) known.args.depth known.loop-left.message known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub message-merge-loop-left-preserved : message-merge-loop-left-preserved-goal
+message-merge-loop-left-preserved generics known =
+    let once = merged-once (generics.M-Message.step known.args.depth) known.args.depth known.loop-left.message known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub message-merge-loop-left-smaller : message-merge-loop-left-smaller-goal
+message-merge-loop-left-smaller generics known = grind (field-shorter)
+
+pub message-merge-returns : message-merge-returns-goal
+message-merge-returns generics known =
+    let once = merged-once (generics.M-Message.step known.args.depth) known.args.depth known.loop-left.message known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub message-impl-Codec-M-for-Nested-put-returns : message-impl-Codec-M-for-Nested-put-returns-goal
+message-impl-Codec-M-for-Nested-put-returns generics known = grind (append_assoc, length-append)

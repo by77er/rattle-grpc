@@ -1,9 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.protobuf.crate.given use varint-put-given, varint-read_within-size-type, varint-size-size-type
+from Rattle.protobuf.crate.given use
+    message-merge-given, pair-get-given, pair-impl-Codec-A-B-for-Pair-K-V-read-given,
+    shape-put_list-given, shape-put_packed-given, shape-read_packed-given, shape-size_list-given, shape-size_run-given,
+    field-skip_group-given, field-skip_group-size-type, varint-put-given, varint-read_within-size-type, varint-size-size-type
 from Rattle.protobuf.specs.Varints use varint_of, varint_with
-from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌≤◌
-from std.List use ◌++◌
+from Rattle.protobuf.specs.Fields use capped, group_after, records, value_seen
+from Rattle.protobuf.specs.Messages use merged
+from Rattle.protobuf.specs.Pairs use pair_step
+use Rattle.protobuf.specs.Shapes as shapes
+from RattleGenerated.Prelude use length, ℕ, ◌+◌, ◌≡◌, ◌≤◌
+from std.List use List, ◌++◌
 
 abbrev pub varint-read_within-size {𝓁} : varint-read_within-size-type {𝓁}
 varint-read_within-size bytes left = left
@@ -16,4 +23,76 @@ varint-put = record {
   loop-value = λ now.
       (left : ℕ) → now.value ≤ left → now.out.old ++ varint_with left now.value ≡ now.args.out.old ++ varint_of now.args.value;
   loop-value-measure = λ now. now.value;
+}
+
+abbrev pub field-skip_group-size {𝓁} : field-skip_group-size-type {𝓁}
+field-skip_group-size number depth bytes = depth
+
+abbrev pub field-skip_group {𝓁} : field-skip_group-given {𝓁, _}
+field-skip_group = record {
+  loop-left = λ now.
+      group_after (length now.left.now) now.depth now.number now.left.now
+      ≡ group_after (length now.bytes.now) now.depth now.number now.bytes.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub message-merge {𝓁} : (generics : _) → message-merge-given {𝓁, _} generics
+message-merge generics = record {
+  loop-left = λ now.
+      let after = merged (generics.M-Message.step now.depth) now.depth in
+      after (length now.left.now) now.message.old now.left.now ≡ after (length now.bytes.now) now.args.message.old now.bytes.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub pair-get {𝓁} : (generics : _) → pair-get-given {𝓁, _} generics
+pair-get generics = record {
+  loop-left = λ now. now.left ≤ length now.map.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub pair-impl-Codec-A-B-for-Pair-K-V-read {𝓁} :
+    (generics : _) → pair-impl-Codec-A-B-for-Pair-K-V-read-given {𝓁, _} generics
+pair-impl-Codec-A-B-for-Pair-K-V-read generics = record {
+  loop-left = λ now.
+      let after = merged (pair_step (generics.K-Codec.read_from now.depth) (generics.V-Codec.read_from now.depth)) now.depth in
+      after (length now.left.now) now.slot.old now.left.now
+      ≡ after (length now.left-initial.now) now.args.slot.old now.left-initial.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub shape-put_list {𝓁} : (generics : _) → shape-put_list-given {𝓁, _} generics
+shape-put_list generics = record {
+  loop-item = λ now.
+      let written = λ (items : List generics.T.Value). records (shapes.list generics.C-Codec.value_of now.number items) in
+      now.out.old ++ written now.item-iterator ≡ now.args.out.old ++ written now.items.now;
+}
+
+abbrev pub shape-size_list {𝓁} : (generics : _) → shape-size_list-given {𝓁, _} generics
+shape-size_list generics = record {
+  loop-item = λ now.
+      let written = λ (items : List generics.T.Value). length (records (shapes.list generics.C-Codec.value_of now.number items)) in
+      capped (now.size + written now.item-iterator) ≡ capped (written now.items.now);
+}
+
+abbrev pub shape-size_run {𝓁} : (generics : _) → shape-size_run-given {𝓁, _} generics
+shape-size_run generics = record {
+  loop-item = λ now.
+      let written = λ (items : List generics.T.Value). length (shapes.run generics.C-Codec.value_of items) in
+      capped (now.size + written now.item-iterator) ≡ capped (written now.items.now);
+}
+
+abbrev pub shape-put_packed {𝓁} : (generics : _) → shape-put_packed-given {𝓁, _} generics
+shape-put_packed generics = record {
+  loop-item = λ now.
+      let written = shapes.run generics.C-Codec.value_of in
+      now.out.old ++ written now.item-iterator ≡ now.out-initial.old ++ written now.items.now;
+}
+
+abbrev pub shape-read_packed {𝓁} : (generics : _) → shape-read_packed-given {𝓁, _} generics
+shape-read_packed generics = record {
+  loop-left = λ now.
+      let codec = generics.C-Codec in
+      let after = shapes.read_run codec.its_kind (codec.read_from now.depth codec.blank_item) in
+      after (length now.left.now) now.slot.old now.left.now ≡ after (length now.bytes.now) now.args.slot.old now.bytes.now;
+  loop-left-measure = λ now. length now.left;
 }

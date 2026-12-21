@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Scalars {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.protobuf.crate.needs {𝓁} use scalar-impl-Codec-String-for-Text-read-returns-goal
+from Rattle.protobuf.specs.Lemmas.Scalars use no-text, text
+from std.Logic use inl, inr
+
+pub scalar-impl-Codec-String-for-Text-read-returns : scalar-impl-Codec-String-for-Text-read-returns-goal
+scalar-impl-Codec-String-for-Text-read-returns known = elim known.match-from_utf8.branch [
+  | inl way ↦ let valid = rw way.in-Ok.is at known.from_utf8.ensures.value in grind (with_elements, text _ valid.0, valid)
+  | inr way ↦ let invalid = rw way.in-Err.is at known.from_utf8.ensures.value in grind (with_elements, no-text _ invalid)
+]

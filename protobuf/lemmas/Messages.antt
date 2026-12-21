@@ -1,0 +1,46 @@
+-- Messages: that their bytes' length is enough fuel, and what one field does.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Field, field_in
+from Rattle.protobuf.specs.Lemmas.Fields use group-shorter, tag-shorter, value-shorter
+from Rattle.protobuf.specs.Messages use merged, merged_on
+from RattleGenerated.Prelude use None, Option, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List
+from std.Path use refl
+
+pub field-shorter : (depth : ℕ) (from : List ℕ) (field : Field) (rest : List ℕ)
+    → field_in depth from ≡ Some (field, rest) → length rest < length from
+unfolding field_in
+field-shorter depth from field rest is = grind (tag-shorter from, group-shorter, value-shorter)
+
+mod _ {M : Type 0} (step : M → Field → Option M) (depth : ℕ) where
+  -- With as much fuel as there are bytes.
+  abbrev pub onward : M → List ℕ → Option M
+  onward message from = merged step depth (length from) message from
+
+  pub merged-enough : (fuel more : ℕ) (message : M) (from : List ℕ)
+      → length from ≤ fuel → length from ≤ more → merged step depth fuel message from ≡ merged step depth more message from
+  unfolding merged
+  merged-enough zero zero message from a b = refl
+  merged-enough zero (suc more) message from a b = grind
+  merged-enough (suc fuel) zero message from a b = grind
+  merged-enough (suc fuel) (suc more) message from a b = grind (merged-enough fuel more, field-shorter depth from)
+
+  on_enough : (fuel : ℕ) (message : M) (from : List ℕ) (found : Option (Field × List ℕ))
+      → length from ≤ suc fuel → field_in depth from ≡ found
+      → merged_on step (merged step depth fuel) message found ≡ merged_on step onward message found
+  on_enough fuel message from None a is = refl
+  on_enough fuel message from (Some (field, rest)) a is =
+      grind (merged-enough fuel (length rest), field-shorter depth from field rest is)
+
+  once_at : (fuel : ℕ) (message : M) (from : List ℕ) → length from ≤ fuel
+      → merged step depth fuel message from
+        ≡ cond (eqb (length from) 0) (Some message) (merged_on step onward message (field_in depth from))
+  unfolding merged
+  once_at zero message from a = grind
+  once_at (suc fuel) message from a = grind (on_enough fuel message from (field_in depth from) a refl)
+
+  pub merged-once : (message : M) (from : List ℕ)
+      → onward message from ≡ cond (eqb (length from) 0) (Some message) (merged_on step onward message (field_in depth from))
+  merged-once message from = once_at (length from) message from omega

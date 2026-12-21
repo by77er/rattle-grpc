@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pairs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    pair-impl-Codec-A-B-for-Pair-K-V-put-returns-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-field-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-2-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-preserved-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-smaller-goal,
+    pair-impl-Codec-A-B-for-Pair-K-V-read-returns-goal
+from Rattle.protobuf.specs.Lemmas.Messages use field-shorter, merged-once
+from Rattle.protobuf.specs.Pairs use pair_step
+from native.List use length-append
+from std.List use append-nil, append_assoc
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-put-returns : pair-impl-Codec-A-B-for-Pair-K-V-put-returns-goal
+pair-impl-Codec-A-B-for-Pair-K-V-put-returns generics known = grind (append_assoc, append-nil, length-append)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-field : pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-field-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-field generics known =
+    let step = pair_step (generics.K-Codec.read_from known.args.depth) (generics.V-Codec.read_from known.args.depth) in
+    let once = merged-once step known.args.depth (known.loop-left.slot-field-0, known.loop-left.slot-field-1) known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read : pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read generics known =
+    let step = pair_step (generics.K-Codec.read_from known.args.depth) (generics.V-Codec.read_from known.args.depth) in
+    let once = merged-once step known.args.depth (known.loop-left.slot-field-0, known.loop-left.slot-field-1) known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-2 : pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-2-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-returns-in_err-read-2 generics known =
+    let step = pair_step (generics.K-Codec.read_from known.args.depth) (generics.V-Codec.read_from known.args.depth) in
+    let once = merged-once step known.args.depth (known.loop-left.slot-field-0, known.loop-left.slot-field-1) known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-preserved : pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-preserved-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-preserved generics known =
+    let step = pair_step (generics.K-Codec.read_from known.args.depth) (generics.V-Codec.read_from known.args.depth) in
+    let once = merged-once step known.args.depth (known.loop-left.slot-field-0, known.loop-left.slot-field-1) known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-smaller : pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-smaller-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-loop-left-smaller generics known = grind (field-shorter)
+
+pub pair-impl-Codec-A-B-for-Pair-K-V-read-returns : pair-impl-Codec-A-B-for-Pair-K-V-read-returns-goal
+pair-impl-Codec-A-B-for-Pair-K-V-read-returns generics known =
+    let step = pair_step (generics.K-Codec.read_from known.args.depth) (generics.V-Codec.read_from known.args.depth) in
+    let once = merged-once step known.args.depth (known.loop-left.slot-field-0, known.loop-left.slot-field-1) known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)

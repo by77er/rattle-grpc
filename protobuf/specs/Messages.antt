@@ -3,7 +3,7 @@ from Prim.Native.Nat use suc, zero
 from Rattle.protobuf.specs.Fields use Field, Value, bytes, field_in, fixed32, fixed64, group, varint
 from Rattle.protobuf.specs.Readings use Reading, item, other, refused
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ℕ, ◌≡◌
-from native.Bool use eqb
+from native.Bool use eqb, leb
 from native.List use length
 from std.Bool use cond
 from std.List use List
@@ -40,3 +40,12 @@ mod _ {M : Type 0} where
   nested _ _ _ (fixed32 _) = other
   nested _ _ _ (fixed64 _) = other
   nested _ _ _ group = other
+
+  -- The message that bytes hold, where they are up to `most_bytes`, and messages and groups nest up to `most_levels` deep.
+  abbrev pub decoded : (ℕ → M → Field → Option M) → (empty : M) → (most_bytes most_levels : ℕ) → List ℕ → Option M
+  decoded step empty most_bytes most_levels from =
+      cond (leb (length from) most_bytes) (merged (step most_levels) most_levels (length from) empty from) None
+
+abbrev pub is_result : {M E : Type 0} → Result M E → Option M → Type 0
+is_result (Ok message) its = its ≡ Some message
+is_result (Err _) its = its ≡ None

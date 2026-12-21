@@ -1,0 +1,17 @@
+-- Items: which bytes are a string, and that each item is read as it was written.
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from RattleGenerated.Prelude use Bool, false, not, true, ℕ, ◌≡◌
+from std.List use List
+from std.Path use refl
+
+pub text : (its : List ℕ) → IsUtf8 its → is_utf8 its ≡ true
+text its is = test_in is
+
+pub no-text : (its : List ℕ) → ¬ (IsUtf8 its) → is_utf8 its ≡ false
+no-text its isnt = go (is_utf8 its) refl
+  where
+    go : (found : Bool) → is_utf8 its ≡ found → is_utf8 its ≡ false
+    go false is = is
+    go true is = absurd (isnt (test_out its is))

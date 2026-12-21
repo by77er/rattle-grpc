@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Varints {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    varint-put-loop-value-init-goal, varint-put-loop-value-preserved-goal, varint-put-returns-goal,
+    varint-read_within-overflow_add-result-goal, varint-read_within-overflow_mul-result-goal,
+    varint-read_within-returns-goal, varint-size-overflow_add-result-goal, varint-size-returns-clause-few-goal, varint-size-returns-goal
+from Rattle.protobuf.specs.Lemmas.Varints use enough, last_step, one_step, under_ten, varint-few, varint-size as short
+from Rattle.protobuf.specs.Varints use varint_in, varint_with
+from RattleGenerated.Prelude use ◌-◌, ◌/◌
+from std.List use append_assoc
+
+pub varint-read_within-overflow_mul-result : varint-read_within-overflow_mul-result-goal
+varint-read_within-overflow_mul-result known =
+    grind (under_ten (known.args.left - 1))
+
+pub varint-read_within-overflow_add-result : varint-read_within-overflow_add-result-goal
+varint-read_within-overflow_add-result known =
+    grind (under_ten (known.args.left - 1))
+
+pub varint-read_within-returns : varint-read_within-returns-goal
+unfolding varint_in
+varint-read_within-returns known = grind_qf
+
+pub varint-put-loop-value-init : varint-put-loop-value-init-goal
+varint-put-loop-value-init known = λ left is_enough. grind (enough left known.args.value known.args.value)
+
+pub varint-put-loop-value-preserved : varint-put-loop-value-preserved-goal
+varint-put-loop-value-preserved known =
+    let value = known.loop-value.value in
+    λ left is_enough.
+      grind (known.loop-value.invariant value omega, one_step value value, enough left (value / 128) (value / 128), append_assoc)
+
+pub varint-put-returns : varint-put-returns-goal
+varint-put-returns known =
+    let value = known.loop-value.value in
+    grind (known.loop-value.invariant value omega, last_step value value)
+
+pub varint-size-returns : varint-size-returns-goal
+varint-size-returns known =
+    let value = known.args.value in
+    grind (last_step value value, one_step value value)
+
+pub varint-size-overflow_add-result : varint-size-overflow_add-result-goal
+varint-size-overflow_add-result known =
+    let value = known.args.value / 128 in
+    grind (short value value)
+
+pub varint-size-returns-clause-few : varint-size-returns-clause-few-goal
+varint-size-returns-clause-few known =
+    let value = known.args.value in
+    grind (varint-few 9 value value, last_step value value, one_step value value)

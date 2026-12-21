@@ -43,7 +43,8 @@ pub fn put(out: &mut Vec<u8>, value: u64)
 
 /// How many bytes it takes.
 pub fn size(value: u64) -> u64
-    ensures { result ≡ length (varint_of value) }
+    ensures value { result ≡ length (varint_of value) }
+    ensures few { result ≤ 10 }
 {
     if value < 128 { 1 } else { 1 + size(value / 128) }
 }

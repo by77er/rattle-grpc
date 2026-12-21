@@ -1,0 +1,67 @@
+-- Varints: how large they are, and that each is read as it was written.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Varints use varint_in, varint_of, varint_with
+from RattleGenerated.Prelude use None, Some, drop, length, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from native.Nat use pow-add, pow-le-pow_right
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌
+
+grow : (left : ℕ) → 2 ^ (7 * suc left + 1) ≡ 128 * 2 ^ (7 * left + 1)
+grow left = let e : 7 * suc left + 1 ≡ 7 + (7 * left + 1) = omega in ap (λ n. 2 ^ n) e ∙ pow-add 2 7 (7 * left + 1)
+
+some_room : (left : ℕ) → 2 ≤ 2 ^ (7 * left + 1)
+some_room zero = omega
+some_room (suc left) = omega (grow left, some_room left)
+
+pub varint-small : (left : ℕ) (bytes : List ℕ) (value : ℕ) (rest : List ℕ)
+    → varint_in (suc left) bytes ≡ Some (value, rest) → value < 2 ^ (7 * left + 1)
+unfolding varint_in
+varint-small zero bytes value rest is = grind only is
+varint-small (suc left) bytes value rest is =
+    grind (varint-small left (drop 1 bytes), grow left, some_room left)
+
+-- With nine bytes at most.
+pub under_ten : (left : ℕ) (bytes : List ℕ) (value : ℕ) (rest : List ℕ)
+    → left ≤ 9 → varint_in left bytes ≡ Some (value, rest) → value < 2 ^ 57
+unfolding varint_in
+under_ten zero bytes value rest few is = grind only is
+under_ten (suc left) bytes value rest few is =
+    let room : 2 ^ (7 * left + 1) ≤ 2 ^ 57 = pow-le-pow_right {n = 2} omega {i = 7 * left + 1} {j = 57} omega in
+    omega (varint-small left bytes value rest is, room)
+
+-- What is written doesn't depend on `left`, if there is enough.
+pub enough : (left more value : ℕ) → value ≤ left → value ≤ more → varint_with left value ≡ varint_with more value
+unfolding varint_with
+enough zero zero value a b = refl
+enough zero (suc more) value a b = grind
+enough (suc left) zero value a b = grind
+enough (suc left) (suc more) value a b = grind (enough left more (value / 128))
+
+pub one_step : (left value : ℕ) → value ≤ left → 128 ≤ value
+    → varint_with left value ≡ (value % 128 + 128) ∷ varint_of (value / 128)
+unfolding varint_with
+one_step zero value a b = absurd omega
+one_step (suc left) value a b = grind (enough left (value / 128) (value / 128))
+
+pub last_step : (left value : ℕ) → value < 128 → varint_with left value ≡ [ value ]
+unfolding varint_with
+last_step zero value a = refl
+last_step (suc left) value a = grind
+
+pub varint-again : (left fuel value : ℕ) (rest : List ℕ) → value ≤ fuel → value < 2 ^ (7 * left + 1)
+    → varint_in (suc left) (varint_with fuel value ++ rest) ≡ Some (value, rest)
+unfolding varint_in varint_with
+varint-again left zero value rest a b = grind
+varint-again zero (suc fuel) value rest a b = grind
+varint-again (suc left) (suc fuel) value rest a b = grind (grow left, some_room left, varint-again left fuel (value / 128) rest)
+
+pub varint-size : (fuel value : ℕ) → length (varint_with fuel value) ≤ value + 1
+unfolding varint_with
+varint-size zero value = grind
+varint-size (suc fuel) value = grind (varint-size fuel (value / 128))
+
+pub varint-few : (left fuel value : ℕ) → value < 2 ^ (7 * left + 1) → length (varint_with fuel value) ≤ suc left
+unfolding varint_with
+varint-few left zero value a = grind
+varint-few zero (suc fuel) value a = grind
+varint-few (suc left) (suc fuel) value a = grind (grow left, varint-few left fuel (value / 128))

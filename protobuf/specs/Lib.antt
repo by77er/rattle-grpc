@@ -1,3 +1,4 @@
+pub mod Lemmas
 pub mod Fields
 pub mod Messages
 pub mod Pairs

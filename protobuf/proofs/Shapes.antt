@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Shapes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    shape-put_one-put_tag-requires-clause-kind-goal, shape-size_one-size_tag-requires-clause-kind-goal,
+    shape-read_packed-returns-in_err-value-goal,
+    shape-read_packed-returns-in_err-read-goal,
+    shape-read_packed-returns-then-not-read-goal,
+    shape-read_packed-loop-left-preserved-goal,
+    shape-read_packed-loop-left-smaller-goal,
+    shape-read_packed-returns-goal
+from Rattle.protobuf.specs.Lemmas.Fields use value-less
+from Rattle.protobuf.specs.Lemmas.Shapes use kind-small, run-once
+
+pub shape-put_one-put_tag-requires-clause-kind : shape-put_one-put_tag-requires-clause-kind-goal
+shape-put_one-put_tag-requires-clause-kind generics known =
+    let item = known.args.item.now in
+    grind (known.kind.ensures.of_each item, kind-small (generics.C-Codec.value_of item))
+
+pub shape-size_one-size_tag-requires-clause-kind : shape-size_one-size_tag-requires-clause-kind-goal
+shape-size_one-size_tag-requires-clause-kind generics known =
+    let item = known.args.item.now in
+    grind (known.kind.ensures.of_each item, kind-small (generics.C-Codec.value_of item))
+
+pub shape-read_packed-returns-in_err-value : shape-read_packed-returns-in_err-value-goal
+shape-read_packed-returns-in_err-value generics known =
+    let codec = generics.C-Codec in
+    let once = run-once codec.its_kind (codec.read_from known.args.depth codec.blank_item) known.loop-left.slot known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub shape-read_packed-returns-in_err-read : shape-read_packed-returns-in_err-read-goal
+shape-read_packed-returns-in_err-read generics known =
+    let codec = generics.C-Codec in
+    let once = run-once codec.its_kind (codec.read_from known.args.depth codec.blank_item) known.loop-left.slot known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub shape-read_packed-returns-then-not-read : shape-read_packed-returns-then-not-read-goal
+shape-read_packed-returns-then-not-read generics known =
+    let codec = generics.C-Codec in
+    let once = run-once codec.its_kind (codec.read_from known.args.depth codec.blank_item) known.loop-left.slot known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub shape-read_packed-loop-left-preserved : shape-read_packed-loop-left-preserved-goal
+shape-read_packed-loop-left-preserved generics known =
+    let codec = generics.C-Codec in
+    let once = run-once codec.its_kind (codec.read_from known.args.depth codec.blank_item) known.loop-left.slot known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)
+
+pub shape-read_packed-loop-left-smaller : shape-read_packed-loop-left-smaller-goal
+shape-read_packed-loop-left-smaller generics known = grind (value-less)
+
+pub shape-read_packed-returns : shape-read_packed-returns-goal
+shape-read_packed-returns generics known =
+    let codec = generics.C-Codec in
+    let once = run-once codec.its_kind (codec.read_from known.args.depth codec.blank_item) known.loop-left.slot known.loop-left.left.now in
+    grind (once, known.loop-left.invariant)

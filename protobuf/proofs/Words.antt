@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.needs {𝓁} use
+    word-put32-returns-goal, word-put64-returns-goal, word-read32-returns-goal, word-read64-returns-goal
+from Rattle.protobuf.specs.Words use little, word_of
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use drop-drop
+from std.List use append_assoc
+
+pub word-read32-returns : word-read32-returns-goal
+unfolding word_of
+word-read32-returns known = grind (with_elements, drop-drop)
+
+pub word-read64-returns : word-read64-returns-goal
+unfolding word_of
+word-read64-returns known = grind (with_elements, drop-drop)
+
+pub word-put32-returns : word-put32-returns-goal
+unfolding little
+word-put32-returns known = grind (append_assoc)
+
+pub word-put64-returns : word-put64-returns-goal
+unfolding little
+word-put64-returns known = grind (append_assoc)

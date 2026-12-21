@@ -34,17 +34,17 @@ impl Codec<i32> for Int32 {
     }
 
     fn size(item: &i32) -> u64 {
-        varint::size(*item as i64 as u64)
+        varint::size((*item as i64).cast_unsigned())
     }
 
     fn put(item: &i32, out: &mut Vec<u8>) {
-        varint::put(out, *item as i64 as u64)
+        varint::put(out, (*item as i64).cast_unsigned())
     }
 
     fn read(slot: &mut i32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
         match value {
             Value::Varint(number) => {
-                *slot = (*number % 4_294_967_296) as u32 as i32;
+                *slot = ((*number % 4_294_967_296) as u32).cast_signed();
                 Ok(true)
             }
             _ => Ok(false),
@@ -576,15 +576,16 @@ impl Codec<String> for Text {
     }
 
     fn read(slot: &mut String, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
-        match value {
-            Value::Bytes(bytes) => match String::from_utf8(bytes.to_vec()) {
-                Ok(text) => {
-                    *slot = text;
-                    Ok(true)
-                }
-                Err(_) => Err(DecodeError::NotUtf8),
-            },
-            _ => Ok(false),
+        let bytes = match value {
+            Value::Bytes(bytes) => *bytes,
+            _ => return Ok(false),
+        };
+        match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => {
+                *slot = text;
+                Ok(true)
+            }
+            Err(_) => Err(DecodeError::NotUtf8),
         }
     }
 }
