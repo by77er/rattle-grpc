@@ -37,7 +37,8 @@ pub struct Outgoing {
     bytes: Vec<u8>,
     sent: usize,
     ghost within: { sent ≤ length bytes },
-    ghost sends_after_head: { (phase ≡ Fresh) → sent ≡ 0 },
+    ghost sends_after_head: { phase ≡ Fresh → sent ≡ 0 },
+    ghost ends_empty: { phase ≡ Over → bytes ≡ [] },
 }
 
 impl Outgoing {

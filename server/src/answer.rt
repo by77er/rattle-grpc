@@ -1,0 +1,108 @@
+//! Runs one call, from its head to its status.
+
+use crate::call::Call;
+use crate::exchange::Exchange;
+use crate::metadata::Metadata;
+use crate::status::{Status, field};
+use crate::until::{Ended, Until};
+use grpc_core::status::Code;
+use grpc_core::{head, timeout};
+use rattle_h2::{Body, Request, Response};
+use rattle_service::{Clock, Service};
+use std::future::poll_fn;
+use std::string::String;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What one call may use.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The most bytes in a message that comes in.
+    pub message: u32,
+    /// The longest time that a call may take, if the client allows more. It also frees calls whose client no longer
+    /// reads the replies.
+    pub time: Duration,
+}
+
+impl Limits {
+    /// Messages of 4 MiB, and an hour.
+    pub const fn new() -> Limits {
+        Limits { message: 4 * 1024 * 1024, time: Duration::from_secs(3600) }
+    }
+}
+
+/// What the head of a request asks for, or a status that says why it can't be had.
+fn read_head(request: &Request, limits: Limits) -> Result<(String, Duration), Status> {
+    match request.get(b"grpc-encoding") {
+        None | Some(b"identity") => {}
+        Some(_) => {
+            let mut status = Status::new(Code::Unimplemented, "messages can't be compressed");
+            status.accepts_identity();
+            return Err(status);
+        }
+    }
+    let time = match request.get(b"grpc-timeout") {
+        None => limits.time,
+        Some(value) => match timeout::read(value) {
+            Some(it) => limits.time.min(Duration::new(it.seconds, it.nanoseconds)),
+            None => return Err(Status::new(Code::Internal, "grpc-timeout can't be read")),
+        },
+    };
+    let path = request.get(b":path").unwrap_or(b"");
+    match std::str::from_utf8(path) {
+        Ok(path) => Ok((String::from(path), time)),
+        Err(_) => Err(Status::new(Code::Unimplemented, "there is no such method")),
+    }
+}
+
+/// Runs a call, and ends it with one status.
+///
+/// - The service's future is dropped as soon as the client gives up the call, or its time is over.
+/// - If the service gives an error, that is the call's status.
+#[partial]
+#[unconfined]
+pub async fn answer<S, C>(service: &S, clock: &C, limits: Limits, request: Request, body: Body, response: Response)
+where
+    S: Service<Arc<Call>, Response = (), Error = Status> + Sync,
+    C: Clock + Sync,
+    requires { (call : _) → S-Service.accepts service.now call }
+{
+    let is_post = request.get(b":method") == Some(b"POST");
+    if !is_post || !head::is_grpc(request.get(b"content-type").unwrap_or(b"")) {
+        let status: &[u8] = if is_post { b"415" } else { b"405" };
+        // If this fails, the client is gone.
+        let _ = response.send_empty(&[field(b":status", status)]);
+        return;
+    }
+    let mut exchange = Exchange::new(body, response, limits.message);
+    let (path, time) = match read_head(&request, limits) {
+        Ok(it) => it,
+        Err(status) => {
+            exchange.finish(status);
+            return;
+        }
+    };
+    let call = Arc::new(Call::new(path, Metadata::of(&request.fields), time, exchange));
+    let handler = run(service, call.clone());
+    let ended = Until::new(handler, poll_fn(|context| call.poll_canceled(context)), clock.sleep(time)).await;
+    call.finish(match ended {
+        Ended::Done(Ok(())) => Status::new(Code::Fine, ""),
+        Ended::Done(Err(status)) => status,
+        Ended::Canceled => Status::new(Code::Cancelled, "the call was cancelled"),
+        Ended::Late => Status::new(Code::DeadlineExceeded, "the call's time is over"),
+    });
+}
+
+#[partial]
+#[unconfined]
+async fn run<S>(service: &S, call: Arc<Call>) -> Result<(), Status>
+where
+    S: Service<Arc<Call>, Response = (), Error = Status> + Sync,
+    requires { S-Service.accepts service.now call }
+{
+    service.call(call.clone()).await?;
+    match call.flush().await {
+        Ok(()) => Ok(()),
+        Err(closed) => Err(Status::from(closed)),
+    }
+}

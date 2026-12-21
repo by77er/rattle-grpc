@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rattle_grpc",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core:grpc_core",
+        "//protobuf",
+        "@rattle//library/std",
+        "@rattle_h2//server:rattle_h2",
+        "@rattle_service//service:rattle_service",
+    ],
+)

@@ -1,0 +1,13 @@
+-- How a fact about a future follows it from one name to another.
+from RattleGenerated.Prelude use Poll
+from std.Path use subst, sym, ◌≡◌
+
+pub back {𝓁 𝓂} : {A : Type 𝓂} {x y : A} (P : A → Type 𝓁) → x ≡ y → P y → P x
+back P same = subst P (sym same)
+
+-- The future was polled into `new` with `result`. If those are `now` and `last`, that is what it reaches.
+pub arrive {𝓁} : {F Output : Type 0} (reaches : F → F → Poll Output → Type 𝓁) (start : F) {now new : F}
+    {result last : Poll Output}
+    → now ≡ new → result ≡ last → reaches start new result → reaches start now last
+arrive reaches start {result} same is polled =
+    back (λ it. reaches start it _) same (subst (λ it. reaches start _ it) is polled)

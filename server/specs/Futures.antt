@@ -1,0 +1,13 @@
+-- What an end of a call shows.
+from Rattle.rattle_grpc.types use Canceled, Done, Late, until-Ended as Ended
+from RattleGenerated.Prelude use Pending, Poll, Ready
+
+-- The handler's own result, or its cancellation, or the end of the call's time, and never another.
+abbrev pub Reached {𝓁} : {F G C Output : Type 0} (handlers : F → F → Poll Output → Type 𝓁)
+    (cancels : G → G → Poll (Unit {0}) → Type 𝓁) (clocks : C → C → Poll (Unit {0}) → Type 𝓁)
+    (first last : F) (first_cancel last_cancel : G) (first_clock last_clock : C) → Poll (Ended Output) → Type 𝓁
+Reached handlers cancels clocks first last first_cancel last_cancel first_clock last_clock Pending =
+    handlers first last Pending × cancels first_cancel last_cancel Pending × clocks first_clock last_clock Pending
+Reached handlers _ _ first last _ _ _ _ (Ready (Done output)) = handlers first last (Ready output)
+Reached _ cancels _ _ _ first_cancel last_cancel _ _ (Ready Canceled) = cancels first_cancel last_cancel (Ready tt)
+Reached _ _ clocks _ _ _ _ first_clock last_clock (Ready Late) = clocks first_clock last_clock (Ready tt)

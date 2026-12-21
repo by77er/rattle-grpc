@@ -1,0 +1,21 @@
+//! A gRPC server over HTTP/2.
+//!
+//! [`answer`] runs one call. It gives the call to a service, which may have layers around it, and then ends the call with
+//! exactly one status. A service that `rattle_proto_library` generated runs with its `serve_…` function.
+//!
+//! It starts no tasks, opens no sockets and has no clock of its own: those come from the program.
+
+#![targets("x86_64-linux")]
+
+mod answer;
+mod call;
+mod exchange;
+mod metadata;
+mod status;
+mod until;
+
+pub use answer::{Limits, answer};
+pub use call::Call;
+pub use grpc_core::status::Code;
+pub use metadata::Metadata;
+pub use status::Status;

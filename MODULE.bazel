@@ -10,6 +10,23 @@ local_path_override(
     path = "../ext/rattle/rattle",
 )
 
+# What the gRPC server is made of. The Protobuf crates don't need these.
+bazel_dep(name = "rattle_async")
+local_path_override(
+    module_name = "rattle_async",
+    path = "../rattle-async",
+)
+bazel_dep(name = "rattle_h2")
+local_path_override(
+    module_name = "rattle_h2",
+    path = "../rattle-h2",
+)
+bazel_dep(name = "rattle_service")
+local_path_override(
+    module_name = "rattle_service",
+    path = "../rattle-service",
+)
+
 # The Protobuf compiler, from its project's release.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_archive(

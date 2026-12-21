@@ -1,0 +1,167 @@
+//! The two bodies of one call, and what was done with them.
+
+use crate::metadata::Metadata;
+use crate::status::{Status, field};
+use grpc_core::incoming::{Incoming, Next};
+use grpc_core::outgoing::{End, Outgoing};
+use grpc_core::status::Code;
+use protobuf::service::Closed;
+use rattle_h2::fault::CANCEL;
+use rattle_h2::{Body, Field, Response, ResponseBody};
+use std::task::{Context, Poll};
+use std::vec::Vec;
+
+/// The half of the stream that the server writes.
+#[derive(Drop)]
+enum Writer {
+    Head(Response),
+    Body(ResponseBody),
+    Gone,
+}
+
+#[derive(Drop)]
+pub(crate) struct Exchange {
+    body: Body,
+    writer: Writer,
+    incoming: Incoming,
+    outgoing: Outgoing,
+    /// The most bytes that a request's message may have.
+    most: u32,
+    headers: Metadata,
+    pub(crate) trailers: Metadata,
+    /// Why the requests can't be used. It counts more than the status that the handler gives.
+    fault: Option<Status>,
+}
+
+impl Exchange {
+    pub(crate) fn new(body: Body, response: Response, most: u32) -> Exchange {
+        Exchange {
+            body,
+            writer: Writer::Head(response),
+            incoming: Incoming::new(),
+            outgoing: Outgoing::new(),
+            most,
+            headers: Metadata::new(),
+            trailers: Metadata::new(),
+            fault: None,
+        }
+    }
+
+    pub(crate) fn add_header(&mut self, name: &[u8], value: &[u8]) -> bool {
+        matches!(self.writer, Writer::Head(_)) && self.headers.add(name, value)
+    }
+
+    pub(crate) fn refuse(&mut self, status: Status) {
+        if self.fault.is_none() {
+            self.fault = Some(status);
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Option<Vec<u8>>, Closed>> {
+        loop {
+            if self.fault.is_some() || self.outgoing.is_over() {
+                return Poll::Ready(Err(Closed));
+            }
+            match self.incoming.take(self.most) {
+                Next::Message(message) => return Poll::Ready(Ok(Some(message))),
+                Next::Flagged(_) => self.refuse(Status::new(Code::Internal, "a compressed message, but no encoding is agreed on")),
+                Next::TooLong(_) => self.refuse(Status::new(Code::ResourceExhausted, "a message is too large")),
+                Next::More => match self.body.poll_next(context) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Ok(Some(part))) => self.incoming.push(&part),
+                    Poll::Ready(Ok(None)) if self.incoming.is_empty() => return Poll::Ready(Ok(None)),
+                    Poll::Ready(Ok(None)) => self.refuse(Status::new(Code::Internal, "the last message was cut off")),
+                    Poll::Ready(Err(_)) => return Poll::Ready(Err(Closed)),
+                },
+            }
+        }
+    }
+
+    /// Puts a message behind the others, once those are sent.
+    pub(crate) fn add(&mut self, message: &[u8]) -> Result<(), Closed> {
+        if self.fault.is_none() && self.outgoing.add(message) { Ok(()) } else { Err(Closed) }
+    }
+
+    /// Sends what waits. It is ready when nothing does.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_flush(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        while self.outgoing.rest().len() > 0 {
+            if self.outgoing.open() {
+                let head = self.head();
+                match std::mem::replace(&mut self.writer, Writer::Gone) {
+                    Writer::Head(response) => match response.send(&head) {
+                        Ok(body) => self.writer = Writer::Body(body),
+                        Err(_) => return Poll::Ready(Err(Closed)),
+                    },
+                    _ => return Poll::Ready(Err(Closed)),
+                }
+            }
+            let Writer::Body(body) = &self.writer else {
+                return Poll::Ready(Err(Closed));
+            };
+            let rest = self.outgoing.rest();
+            let length = rest.len();
+            match body.poll_send(context, rest) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Ok(count)) => self.outgoing.sent(count.min(length)),
+                Poll::Ready(Err(_)) => return Poll::Ready(Err(Closed)),
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    /// Is ready once the client has given up the call, or its connection is over.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_canceled(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        let result = match &self.writer {
+            Writer::Head(response) => response.poll_canceled(context),
+            Writer::Body(body) => body.poll_canceled(context),
+            Writer::Gone => return Poll::Ready(()),
+        };
+        match result {
+            Poll::Ready(_) => Poll::Ready(()),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn head(&self) -> Vec<Field> {
+        let mut head = Vec::new();
+        head.push(field(b":status", b"200"));
+        head.push(field(b"content-type", b"application/grpc"));
+        self.headers.put(&mut head);
+        head
+    }
+
+    /// Ends the call. Only the first time does anything.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn finish(&mut self, status: Status) {
+        let status = self.fault.take().unwrap_or(status);
+        let end = self.outgoing.finish(status.code == Code::Fine);
+        let writer = std::mem::replace(&mut self.writer, Writer::Gone);
+        // If one of these fails, the client is gone.
+        let _ = match (end, writer) {
+            (End::Alone, Writer::Head(response)) => {
+                let mut fields = self.head();
+                status.put(&mut fields);
+                self.trailers.put(&mut fields);
+                response.send_empty(&fields)
+            }
+            (End::After, Writer::Body(body)) => {
+                let mut fields = Vec::new();
+                status.put(&mut fields);
+                self.trailers.put(&mut fields);
+                body.end_with(&fields)
+            }
+            (_, Writer::Body(body)) => {
+                body.reset(CANCEL);
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+    }
+}

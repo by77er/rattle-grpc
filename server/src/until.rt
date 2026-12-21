@@ -1,0 +1,63 @@
+//! A future that ends early if the call does.
+
+ghost { from Rattle.rattle_grpc.specs.Futures use Reached };
+
+use std::future::Future;
+use std::task::{Context, Poll};
+
+/// How it ended.
+#[derive(Drop)]
+pub(crate) enum Ended<Output> {
+    /// The handler has given this.
+    Done(Output),
+    /// The client gave the call up.
+    Canceled,
+    /// The call's time is over.
+    Late,
+}
+
+/// Polls the handler, until it is ready or one of the others is. Whoever awaits this drops the handler then.
+#[derive(Drop)]
+pub(crate) struct Until<F, G, C> {
+    pin handler: F,
+    pin canceled: G,
+    pin clock: C,
+}
+
+impl<F, G, C> Until<F, G, C> {
+    pub(crate) fn new(handler: F, canceled: G, clock: C) -> Until<F, G, C>
+        ensures { (result.handler ≡ handler) × (result.canceled ≡ canceled) × (result.clock ≡ clock) }
+    {
+        Until { handler, canceled, clock }
+    }
+}
+
+impl<F, G, C> Future for Until<F, G, C>
+where
+    F: Future + Drop,
+    G: Future<Output = ()> + Drop,
+    C: Future<Output = ()> + Drop,
+{
+    type Output = Ended<F::Output>;
+
+    ghost reaches = {
+        λ start now result.
+            Reached F-Future.reaches G-Future.reaches C-Future.reaches
+                start.handler now.handler start.canceled now.canceled start.clock now.clock result
+    };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<Ended<F::Output>> {
+        match self.handler.poll(context) {
+            Poll::Ready(output) => Poll::Ready(Ended::Done(output)),
+            Poll::Pending => match self.canceled.poll(context) {
+                Poll::Ready(()) => Poll::Ready(Ended::Canceled),
+                Poll::Pending => match self.clock.poll(context) {
+                    Poll::Ready(()) => Poll::Ready(Ended::Late),
+                    Poll::Pending => Poll::Pending,
+                },
+            },
+        }
+    }
+
+    fn finish(pin self) {}
+}

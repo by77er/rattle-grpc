@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Untils ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_grpc.crate.needs use until-impl-Future-for-Until-F-G-C-poll-returns-goal
+from Rattle.rattle_grpc.crate.proofs.Moves use arrive, back
+from Rattle.rattle_grpc.specs.Futures use Reached
+from Rattle.rattle_grpc.types use until-Until as Until
+from RattleGenerated.Prelude use Poll, inl, inr
+from std.Path use refl, ◌∙◌
+
+pub until-impl-Future-for-Until-F-G-C-poll-returns {𝓁} : until-impl-Future-for-Until-F-G-C-poll-returns-goal {𝓁}
+until-impl-Future-for-Until-F-G-C-poll-returns generics known =
+  let handlers = generics.F-Future.reaches in
+  let cancels = generics.G-Future.reaches in
+  let clocks = generics.C-Future.reaches in
+  let Its : Type 0 = Until generics.F.Value generics.G.Value generics.C.Value in
+  let old = known.args.self.old in
+  let now = known.args.self.new in
+  let Goes = λ (start : Its). Reached handlers cancels clocks
+      start.handler now.handler start.canceled now.canceled start.clock now.clock in
+  record {
+    advances = λ start before.
+      let polled = known.poll.ensures.advances start.handler before.0 in
+      elim known.match-poll.branch [
+        inl done ↦ back (Goes start) done.value-is
+          (arrive handlers start.handler (grind only known.end-self) done.in-Ready.is polled)
+      | inr on ↦
+          let told = on.poll-in-Pending.ensures.advances start.canceled before.1 in
+          elim on.match-poll-in-Pending.branch [
+            inl gone ↦ back (Goes start) (on.value-is ∙ gone.value-is)
+              (arrive cancels start.canceled (grind only (known.end-self, on.self-canceled-is)) gone.in-Ready-poll.is told)
+          | inr there ↦
+              let ticked = there.poll-in-Pending-2.ensures.advances start.clock before.2 in
+              elim there.match-poll-in-Pending-2.branch [
+                inl late ↦ back (Goes start) (on.value-is ∙ there.value-is ∙ late.value-is)
+                  (arrive clocks start.clock (grind only (known.end-self, on.self-clock-is, there.self-clock-is)) late.in-Ready-poll-2.is ticked)
+              | inr early ↦ back (Goes start) (on.value-is ∙ there.value-is ∙ early.value-is)
+                  (arrive handlers start.handler (grind only known.end-self) on.in-Pending.is polled,
+                    arrive cancels start.canceled (grind only (known.end-self, on.self-canceled-is)) there.in-Pending-poll.is told,
+                    arrive clocks start.clock (grind only (known.end-self, on.self-clock-is, there.self-clock-is)) early.in-Pending-poll-2.is ticked) ] ] ];
+    can_finish = λ output is.
+      elim known.match-poll.branch [
+        inl done ↦
+          let (first, polled) = known.poll.ensures.can_finish done.in-Ready.field-0 done.in-Ready.is in
+          let start : Its = record { handler = first; canceled = old.canceled; clock = old.clock } in
+          (start, back (Goes start) done.value-is
+            (arrive handlers first (grind only known.end-self) done.in-Ready.is polled))
+      | inr on ↦ elim on.match-poll-in-Pending.branch [
+            inl gone ↦
+              let (first, told) = on.poll-in-Pending.ensures.can_finish gone.in-Ready-poll.field-0 gone.in-Ready-poll.is in
+              let start : Its = record { handler = old.handler; canceled = first; clock = old.clock } in
+              (start, back (Goes start) (on.value-is ∙ gone.value-is)
+                (arrive cancels first (grind only (known.end-self, on.self-canceled-is)) gone.in-Ready-poll.is told))
+          | inr there ↦ elim there.match-poll-in-Pending-2.branch [
+                inl late ↦
+                  let (first, ticked) =
+                    there.poll-in-Pending-2.ensures.can_finish late.in-Ready-poll-2.field-0 late.in-Ready-poll-2.is in
+                  let start : Its = record { handler = old.handler; canceled = old.canceled; clock = first } in
+                  (start, back (Goes start) (on.value-is ∙ there.value-is ∙ late.value-is)
+                    (arrive clocks first (grind only (known.end-self, on.self-clock-is, there.self-clock-is))
+                      late.in-Ready-poll-2.is ticked))
+              | inr early ↦ grind only (is, on.value-is, there.value-is, early.value-is) ] ] ];
+    waits = λ _ _. refl;
+  }

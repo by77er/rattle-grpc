@@ -1,0 +1,120 @@
+//! One call, as its handler sees it.
+
+use crate::exchange::Exchange;
+use crate::metadata::Metadata;
+use crate::status::Status;
+use grpc_core::status::Code;
+use protobuf::service::{self, Closed, Refusal};
+use std::future::{Future, poll_fn};
+use std::string::String;
+use std::sync::Mutex;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use std::vec::Vec;
+
+/// It can be shared by parts of a handler that run at the same time.
+#[derive(Drop)]
+pub struct Call {
+    path: String,
+    metadata: Metadata,
+    time: Duration,
+    exchange: Mutex<Exchange>,
+}
+
+impl Call {
+    pub(crate) fn new(path: String, metadata: Metadata, time: Duration, exchange: Exchange) -> Call {
+        Call { path, metadata, time, exchange: Mutex::new(exchange) }
+    }
+
+    /// The service's name and the method's: `/package.Service/Method`.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// What came with the request.
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+
+    /// How long the call may take in all, counted from its start: what the client asked for, or the server's own limit if
+    /// that is less.
+    pub fn time(&self) -> Duration {
+        self.time
+    }
+
+    /// Adds metadata that is sent before the first reply. It is refused once that was sent, or if it can't be sent.
+    #[partial]
+    #[unconfined]
+    pub fn add_header(&self, name: &[u8], value: &[u8]) -> bool {
+        self.exchange.lock().add_header(name, value)
+    }
+
+    /// Adds metadata that is sent with the status.
+    #[partial]
+    #[unconfined]
+    pub fn add_trailer(&self, name: &[u8], value: &[u8]) -> bool {
+        self.exchange.lock().trailers.add(name, value)
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn poll_canceled(&self, context: &mut Context<'_>) -> Poll<()> {
+        self.exchange.lock().poll_canceled(context)
+    }
+
+    /// Waits until every reply was sent.
+    #[partial]
+    #[unconfined]
+    pub(crate) async fn flush(&self) -> Result<(), Closed> {
+        poll_fn(move |context| self.exchange.lock().poll_flush(context)).await
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn finish(&self, status: Status) {
+        self.exchange.lock().finish(status);
+    }
+}
+
+impl service::Call for Call {
+    #[partial]
+    #[unconfined]
+    fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop + Send {
+        poll_fn(move |context| self.exchange.lock().poll_receive(context))
+    }
+
+    /// If it is dropped before it is ready, the message is still sent whole or not at all.
+    #[partial]
+    #[unconfined]
+    fn send(&self, message: Vec<u8>) -> impl Future<Output = Result<(), Closed>> + Drop + Send {
+        let mut message = Some(message);
+        poll_fn(move |context| {
+            let mut exchange = self.exchange.lock();
+            loop {
+                match exchange.poll_flush(context) {
+                    Poll::Ready(Ok(())) => {}
+                    other => return other,
+                }
+                match message.take() {
+                    Some(bytes) => {
+                        if exchange.add(&bytes).is_err() {
+                            return Poll::Ready(Err(Closed));
+                        }
+                    }
+                    None => return Poll::Ready(Ok(())),
+                }
+            }
+        })
+    }
+
+    #[partial]
+    #[unconfined]
+    fn refuse(&self, reason: Refusal) {
+        let status = match reason {
+            Refusal::Unreadable(_) => Status::new(Code::Internal, "a message can't be read"),
+            Refusal::NoMessage => Status::new(Code::Unimplemented, "the call takes one message, and none came"),
+            Refusal::ManyMessages => Status::new(Code::Unimplemented, "the call takes one message, and more came"),
+        };
+        self.exchange.lock().refuse(status);
+    }
+}

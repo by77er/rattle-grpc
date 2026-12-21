@@ -1,0 +1,46 @@
+//! How a call ends.
+
+use crate::metadata::Metadata;
+use grpc_core::status::{Code, escape};
+use protobuf::service::Closed;
+use rattle_h2::Field;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Status {
+    pub code: Code,
+    /// For people to read, in UTF-8.
+    pub message: Vec<u8>,
+    /// What else to send with it.
+    pub trailers: Metadata,
+}
+
+impl Status {
+    pub fn new(code: Code, message: &str) -> Status {
+        Status { code, message: message.as_bytes().to_vec(), trailers: Metadata::new() }
+    }
+
+    /// Tells the client that it may only send messages as they are.
+    pub(crate) fn accepts_identity(&mut self) {
+        self.trailers.add_own(b"grpc-accept-encoding", b"identity");
+    }
+
+    pub(crate) fn put(&self, out: &mut Vec<Field>) {
+        out.push(field(b"grpc-status", &self.code.text()));
+        if self.message.len() > 0 {
+            out.push(field(b"grpc-message", &escape(&self.message)));
+        }
+        self.trailers.put(out);
+    }
+}
+
+/// A method that gives up since its stream is closed. The client gets the real reason, if there is one that it doesn't know.
+impl From<Closed> for Status {
+    fn from(_closed: Closed) -> Status {
+        Status::new(Code::Cancelled, "the call was cancelled")
+    }
+}
+
+pub(crate) fn field(name: &[u8], value: &[u8]) -> Field {
+    Field { name: name.to_vec(), value: value.to_vec() }
+}
