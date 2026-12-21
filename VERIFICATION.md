@@ -1,11 +1,11 @@
-# What is proved of the gRPC server
+# What is proved of gRPC's rules and of the server
 
 `bazel build //core:grpc_core //server:rattle_grpc` checks every proof here. [protobuf/VERIFICATION.md](protobuf/VERIFICATION.md) is
 about the messages. "Proved" means for whatever bytes a client sends, however they are split, and in whatever order the handler does
 things. "Tested" means that `tests/interop` tried it.
 
 The crate `grpc_core` has the rules of the protocol. It does no input or output. The crate `rattle_grpc` applies them to one HTTP/2
-stream per call.
+stream per call. `grpc_core` also has the rules for a client's side of a call. No crate runs them on a connection yet.
 
 | Property | Status | Where | Relies on |
 | --- | --- | --- | --- |
@@ -23,6 +23,12 @@ stream per call.
 | A `grpc-timeout` is read as exactly the time that it writes. | Proved | `IsTime` in `Timeouts.antt` | |
 | A reply goes to the stream of its own call. | Proved in `rattle-h2`, for each stream. Here a call has the two halves of its own stream and no other. | `Exchange` | |
 | The status is the right one for what went wrong. | **Tested** | `tests/interop/fuzz.py`: a wrong call of twelve kinds each has a status that it must get | |
+| A client is told messages and then one status at most, with nothing after it, whatever the server does. | Proved | `TellsInOrder` in `Answers.antt` | |
+| Once a client's call is over, for whatever reason, asking for what is next gives a status after finitely many messages. | Proved | `TellsTheEnd` | That the call's end is noticed is up to the connection and the clock |
+| If a client is told that all went well, the server said so, and the messages are all that came, whole and in order. | Proved | `FineMeansAll` in `Answers.antt` | |
+| Wherever a connection breaks off, the messages that one end is told are the first of those that the other end sent. This holds both ways. | Proved, for two ends that both follow these rules | `FirstOfTheSent`, `RequestsArrive` in `BothEnds.antt` | That HTTP/2 carries a body unchanged, which `rattle-h2` proves for its two ends |
+| If a client is told that all went well, it was told every message that the server's handler sent. | Proved, likewise | `FineMeansSame` | That a stream's end comes after all of its bytes |
+| A deadline is written so that a server reads at least the time that was meant, and less than one unit more. | Proved | `Near` in the contract of `timeout::write`, and `ReadsWhatItSays` in `Timeouts.antt` | |
 | It works with others' clients. | **Tested** | all 14 of gRPC's interoperability tests that need no TLS, account or compression, with the clients for Go and Java; and `examples/greeter/try.py` with Python's | |
 
 ## Limits
@@ -45,9 +51,9 @@ stream per call.
 
 - Rattle, its checker and its standard library, with what they rest on; and what `rattle-h2` and `rattle-service` list.
 - No axioms, no `unsafe`, and no clause that is skipped or only checked when it runs.
-- The specifications say what gRPC's documents say. `tests/mutations.py` breaks the code in 32 ways, and a proof refuses each.
+- The specifications say what gRPC's documents say. `tests/mutations.py` breaks the code in 54 ways, and a proof refuses each.
 
 ## Not here
 
-TLS, compression, reflection, health checks and a client. If the time of a call is over while a reply is sent in part, the stream is
+TLS, compression, reflection and health checks, and the part of a client that runs calls on a connection. If the time of a call is over while a reply is sent in part, the stream is
 reset, since a status can't come in the middle of a message.
