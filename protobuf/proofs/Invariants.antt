@@ -7,9 +7,9 @@ from Rattle.protobuf.crate.given use
 from Rattle.protobuf.specs.Varints use varint_of, varint_with
 from Rattle.protobuf.specs.Fields use capped, group_after, records, value_seen
 from Rattle.protobuf.specs.Messages use merged
-from Rattle.protobuf.specs.Pairs use pair_step
+from Rattle.protobuf.specs.Pairs use last_value, pair_step, shown
 use Rattle.protobuf.specs.Shapes as shapes
-from RattleGenerated.Prelude use length, ℕ, ◌+◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use None, length, ℕ, ◌+◌, ◌≡◌, ◌≤◌
 from std.List use List, ◌++◌
 
 abbrev pub varint-read_within-size {𝓁} : varint-read_within-size-type {𝓁}
@@ -46,8 +46,9 @@ message-merge generics = record {
 
 abbrev pub pair-get {𝓁} : (generics : _) → pair-get-given {𝓁, _} generics
 pair-get generics = record {
-  loop-left = λ now. now.left ≤ length now.map.now;
-  loop-left-measure = λ now. now.left;
+  loop-pair = λ now.
+      let last = last_value generics.K-PartialEq.eq now.key.now in
+      last (shown now.found (λ it. it.now)) now.pair-iterator ≡ last None now.map.now;
 }
 
 abbrev pub pair-impl-Codec-A-B-for-Pair-K-V-read {𝓁} :

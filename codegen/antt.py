@@ -8,9 +8,10 @@ HEAD = """-- Made from .proto files by rattle_proto_library. Don't edit it.
 from Prim.Native.Nat use suc, zero
 from Rattle.protobuf.specs.Fields use Field, Item, Value
 use Rattle.protobuf.specs.Fields as fields
-from Rattle.protobuf.specs.Messages use merged, nested
+from Rattle.protobuf.specs.Messages use merged
+pub from Rattle.protobuf.specs.Messages use nested
 from Rattle.protobuf.specs.Pairs use of_pair, to_pair
-from Rattle.protobuf.specs.Readings use Reading, mapped, settled
+from Rattle.protobuf.specs.Readings use Reading, mapped, other, settled
 use Rattle.protobuf.specs.Scalars as scalars
 use Rattle.protobuf.specs.Shapes as shapes
 from RattleGenerated.Prelude use Bool, None, Option, Some, ℕ, ℤ, ◌≡◌
@@ -59,7 +60,7 @@ class Specs:
     def items(self, field, it):
         shape = {"map": "list", "loose": "list", "member": "one"}.get(field.shape, field.shape)
         if field.shape == "oneof":
-            return f"{field.type}-items {it}"
+            return f"{self.here}{field.type}-items {it}"
         out = f" scalars.out_{field.item.scalar[2]}" if shape == "single" else ""
         return f"shapes.{shape} {self.values(field)}{out} {field.number} {it}"
 
@@ -91,7 +92,8 @@ class Specs:
         if copies:
             out.append(f"from Rattle.{library.crate}.types use {', '.join(copies)}\n")
         out.append(f"use Rattle.{library.crate}.types as types\n")
-        out.append("\npub mod Rounds\n\npub from Rattle.protobuf.specs.Fields use capped, records\n")
+        out.append("\npub mod Rounds\n\npub from Rattle.protobuf.specs.Fields use capped, field_seen, records\n")
+        out.append("pub from Rattle.protobuf.specs.Readings use same_slot\n")
         done = set()
         for message in in_order(library.own):
             if message in done:
@@ -150,6 +152,11 @@ abbrev pub {field.type}-items : Option types.{field.type} → List Item
         return "; ".join(values + ["unknown_fields = []"])
 
     def step(self, message):
+        if message.parts():
+            return (
+                f"    settled (record it {{ unknown_fields = it.unknown_fields ++ field.raw }}) (λ new. new)\n"
+                f"      ({message.name}-take-1 depth it field)"
+            )
         kept = "(record it { unknown_fields = it.unknown_fields ++ field.raw })"
         lines, count = [], 0
         for field in message.fields:
@@ -194,6 +201,36 @@ abbrev pub {field.type}-items : Option types.{field.type} → List Item
             item.scalar[0], "ℤ" if item.scalar[0][0] == "i" else "ℕ"
         )
 
+    def parts_text(self, message):
+        """The parts of a message with many fields, which a function each writes and reads."""
+        out, name = "", message.name
+        for at, part in reversed(list(enumerate(message.parts(), 1))):
+            others = f"{name}-take-{at + 1} depth it field" if at < len(message.parts()) else "other"
+            wire = "".join(f"fields.records ({self.items(it, f'it.{it.name}')}) ++ (" for it in part)
+            out += f"""
+-- What part {at} of the fields writes, and what it and the parts after it make of a field.
+unfoldable pub {name}-part-{at} : types.{name} → List ℕ
+{name}-part-{at} it = {wire}[]{')' * len(part)}
+
+unfoldable pub {name}-take-{at} : (depth : ℕ) → types.{name} → Field → Reading types.{name}
+{name}-take-{at} depth it field =
+"""
+            count = 0
+            for field in part:
+                for each in field.members if field.shape == "oneof" else [field]:
+                    if field.shape == "oneof":
+                        read = f"scalars.to_{each.item.scalar[2]} field.value" if each.item.scalar else (
+                            f"{self.read_from(each.item, True)} ({field.type}-{each.name}-in it.{field.name}) field.value"
+                        )
+                        put = f"(λ new. record it {{ {field.name} = Some (types.{field.type}.{each.name} new) }})"
+                    else:
+                        read = self.reading(field, f"it.{field.name}", "field.value")
+                        put = f"(λ new. record it {{ {field.name} = new }})"
+                    out += f"    cond (eqb field.number {each.number}) (mapped {put}\n        ({read})) (\n"
+                    count += 1
+            out += f"    {others}{')' * count}\n"
+        return out
+
     def message_text(self, message):
         name, self.ring = message.name, set()
         oneofs = "".join(self.oneof_text(field) for field in message.fields if field.shape == "oneof")
@@ -205,7 +242,7 @@ abbrev pub {name}-empty : types.{name}
 
 abbrev pub {name}-wire : types.{name} → List ℕ
 {name}-wire it = {self.wire(message)}
-{self.currents(message)}
+{self.currents(message)}{self.parts_text(message)}
 -- `depth` is how deeply messages in this field may nest.
 abbrev pub {name}-step : (depth : ℕ) → types.{name} → Field → Option types.{name}
 {name}-step depth it field =
@@ -273,15 +310,8 @@ abbrev pub {name}-step : (depth : ℕ) → types.{name} → Field → Option typ
             binders = " ".join([f"its-{it.name}" for it in fields] + ["its-unknown_fields"])
             parts = []
             for field in fields:
+                parts.append(f"fields.records ({self.ring_items(message, field, ring)}) ++ (")
                 copy = self.copy(message, field, ring)
-                if copy and field.shape == "oneof":
-                    parts.append(f"fields.records ({copy}-items its-{field.name}) ++ (")
-                elif copy and field.shape == "map":
-                    parts.append(f"fields.records ({copy}-items its-{field.name}) ++ (")
-                elif copy:
-                    parts.append(f"fields.records ({copy}-items {field.number} its-{field.name}) ++ (")
-                else:
-                    parts.append(f"fields.records ({self.items(field, f'its-{field.name}')}) ++ (")
                 if copy:
                     copies[copy] = (message, field)
             blocks.append(
@@ -307,6 +337,22 @@ abbrev pub {name}-step : (depth : ℕ) → types.{name} → Field → Option typ
             name = message.name
             con = self.constructor(name, ring)
             binders = " ".join([f"its-{it.name}" for it in message.fields] + ["its-unknown_fields"])
+            if message.parts():
+                out += f"\nabbrev pub {name}-unknown : types.{name} → List ℕ\n{name}-unknown ({con} {binders}) = its-unknown_fields\n"
+            for at, part in reversed(list(enumerate(message.parts(), 1))):
+                insides = " ".join(f"inside-{it.name}" for it in ring)
+                whole = f"({con} {binders})"
+                others = f"{name}-take-{at + 1} {insides} depth {whole} field" if at < len(message.parts()) else "other"
+                wire = "".join(f"fields.records ({self.ring_items(message, it, ring)}) ++ (" for it in part)
+                out += f"""
+-- What part {at} of the fields writes, and what it and the parts after it make of a field.
+unfoldable pub {name}-part-{at} : types.{name} → List ℕ
+{name}-part-{at} ({con} {binders}) = {wire}[]{')' * len(part)}
+
+unfoldable pub {name}-take-{at} : {types}(depth : ℕ) → types.{name} → Field → Reading types.{name}
+{name}-take-{at} {insides} depth ({con} {binders}) field =
+{self.ring_step(message, ring, part, others)}
+"""
             out += f"""
 -- What a field makes of a message, where the first arguments say what a value makes of those inside it.
 abbrev pub {name}-with : {types}(depth : ℕ) → types.{name} → Field → Option types.{name}
@@ -362,7 +408,15 @@ abbrev pub {name}-with : {types}(depth : ℕ) → types.{name} → Field → Opt
         con = self.constructor(message.name, ring)
         return f"abbrev pub {message.name}-empty : types.{message.name}\n{message.name}-empty = {con} {' '.join(values)} []\n"
 
-    def ring_step(self, message, ring):
+    def ring_items(self, message, field, ring):
+        copy, it = self.copy(message, field, ring), f"its-{field.name}"
+        if not copy:
+            return self.items(field, it)
+        copy = f"{self.here}{copy}"
+        return f"{copy}-items {it}" if field.shape in ("oneof", "map") else f"{copy}-items {field.number} {it}"
+
+    def ring_step(self, message, ring, part=None, others=None):
+        """What a field makes of a message, or of a part of its fields."""
         con = self.constructor(message.name, ring)
         names = [f"its-{it.name}" for it in message.fields] + ["its-unknown_fields"]
 
@@ -371,7 +425,12 @@ abbrev pub {name}-with : {types}(depth : ℕ) → types.{name} → Field → Opt
 
         kept = put("its-unknown_fields", "(its-unknown_fields ++ field.raw)")
         lines, count = [], 0
-        for field in message.fields:
+        if message.parts() and not part:
+            insides = " ".join(f"inside-{it.name}" for it in ring)
+            whole = f"({con} {' '.join(names)})"
+            return f"    settled {kept} (λ new. new)\n      ({message.name}-take-1 {insides} depth {whole} field)"
+        settles, end = ("mapped", others) if part else (f"settled {kept}", f"Some {kept}")
+        for field in part or message.fields:
             copy = self.copy(message, field, ring)
             name = f"its-{field.name}"
             now = f"({copy}-view {name})" if copy else name
@@ -386,11 +445,11 @@ abbrev pub {name}-with : {types}(depth : ℕ) → types.{name} → Field → Opt
                     read = self.reading(field, now, "field.value")
                     new = f"({copy}-back new)" if copy else "new"
                 lines.append(
-                    f"    cond (eqb field.number {each.number}) (settled {kept}\n        (λ new. {put(name, new)})\n"
+                    f"    cond (eqb field.number {each.number}) ({settles}\n        (λ new. {put(name, new)})\n"
                     f"        ({read})) (\n"
                 )
                 count += 1
-        return "".join(lines) + f"    Some {kept}{')' * count}"
+        return "".join(lines) + f"    {end}{')' * count}"
 
 
 def with_types(library, text):

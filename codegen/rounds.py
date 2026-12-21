@@ -10,12 +10,12 @@ from Rattle.protobuf.specs.Fields use Field, Value, bytes
 use Rattle.protobuf.specs.Fields as fields
 from Rattle.protobuf.specs.Lemmas.Messages use onward
 from Rattle.protobuf.specs.Lemmas.Rounds use
-    each, goes, goes-as, goes-item, goes-list, goes-maybe, goes-packed, goes-single, inside-again, keeps_strange,
+    each, goes, goes-as, goes-item, goes-list, goes-maybe, goes-packed, goes-single, inside-again, keeps_strange, nest, nest-is,
     nested-again, nested-suc, nested-zero, pair-again, pairs-again, perhaps
 use Rattle.protobuf.specs.Lemmas.Values as values
 from Rattle.protobuf.specs.Messages use nested
 from Rattle.protobuf.specs.Pairs use of_pair, to_pair
-from Rattle.protobuf.specs.Readings use Reading, item, settled
+from Rattle.protobuf.specs.Readings use Reading, item, mapped, settled
 use Rattle.protobuf.specs.Rounds as rounds
 from Rattle.protobuf.specs.Rounds use AllFit, Below, Each, Inside, PairFits, Perhaps, Strange, taken, written
 use Rattle.protobuf.specs.Scalars as scalars
@@ -29,9 +29,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, ◌∙◌
 """
 
-PUTS = "(λ now new value is. ap (settled _ _) is)"
-
-
 class Rounds:
     def __init__(self, library):
         self.library, self.specs = library, Specs(library, "specs.")
@@ -40,6 +37,37 @@ class Rounds:
         """A name in this file, or in its like of another crate."""
         at = "" if message.crate == self.library.crate else f"{message.crate}-rounds."
         return f"{at}{message.name}-{what}"
+
+    def begin(self, message):
+        self.in_parts = bool(message.parts())
+
+    def puts(self, now="now ", before=""):
+        """That an item gets into the message once it is read. In a message in parts, all of them have their say."""
+        if self.in_parts:
+            return f"(λ {now}new value is. grind only {f'({before} ∙ is)' if before else 'is'})"
+        return f"(λ {now}new value is. ap (settled _ _) {f'({before} ∙ is)' if before else 'is'})"
+
+    @staticmethod
+    def unfolding(messages):
+        its = [f"specs.{it.name}-take-{at}" for it in messages for at in range(1, len(it.parts()) + 1)]
+        return f"unfolding {' '.join(its)}\n" if its else ""
+
+    def parts(self, message, unknown, items):
+        """That the parts of a message are all of it."""
+        name, count = message.name, len(message.parts())
+        if not count:
+            return ""
+        its = "".join(f"specs.{name}-part-{at} it ++ (" for at in range(1, count + 1))
+        proof = "refl"
+        for part in reversed(message.parts()):
+            records = ", ".join(f"fields.records ({items(it)})" for it in part)
+            proof = f"nest-is [ {records} ] _\n    ∙ ap (nest [ {records} ]) ({proof})"
+        return f"""
+pub {name}-parts : (it : types.{name}) → {its}{unknown}{')' * count} ≡ specs.{name}-wire it
+unfolding {' '.join(f'specs.{name}-part-{at}' for at in range(1, count + 1))}
+{name}-parts it =
+    {proof}
+"""
 
     # ---- One item
 
@@ -114,7 +142,7 @@ class Rounds:
         if field.shape == "map":
             read, blank = f"(to_pair depth {self.read(field.key)} {read})", f"({self.specs.blank(field.key)}, {blank})"
         reads = self.reads(field)
-        puts = f"(λ now new value is. ap (settled _ _) (ap (λ its. {reads} its value) (types.{copy}-view-back now) ∙ is))"
+        puts = self.puts(before=f"ap (λ its. {reads} its value) (types.{copy}-view-back now)")
         head, all_so = f"{step} {number} {value_of} {blank} {read}", f"({copy}-again depth {it} {fit})"
         state_of = state.replace("slot :", f"slot : {self.state_type(field)}").replace("SLOT", f"(types.{copy}-back slot)")
         if field.shape == "maybe":
@@ -128,7 +156,7 @@ class Rounds:
     def goes(self, field, step, state, it, fit):
         """The proof that a field's items take a message to one with `it`."""
         if field.shape == "oneof":
-            puts = " ".join([PUTS.replace("now new", "new")] * len(field.members))
+            puts = " ".join([self.puts("")] * len(field.members))
             return f"{field.type}-goes {step} depth {state} {puts} {it} {fit}"
         item, number = field.item, f"{field.number} (omega, omega)"
         value_of, blank, read, law = self.specs.values(field), self.specs.blank(item), self.read(item), self.law(item)
@@ -142,18 +170,18 @@ class Rounds:
         head = f"{step} {number} {value_of} {blank} {read}"
         if field.shape == "single":
             return (
-                f"goes-single {head} scalars.out_{item.scalar[2]} {state} {PUTS} {it} ({law} {it} {fit}) "
+                f"goes-single {head} scalars.out_{item.scalar[2]} {state} {self.puts()} {it} ({law} {it} {fit}) "
                 f"{self.blank_law(item, it, fit)}"
             )
         if field.shape == "maybe":
-            return f"goes-maybe {head} {state} {PUTS} {it} (perhaps {law} {it} {fit})"
+            return f"goes-maybe {head} {state} {self.puts()} {it} (perhaps {law} {it} {fit})"
         kind = self.specs.kind(item) if item.scalar else 0
         if field.shape == "packed":
-            return f"goes-packed {head} {kind} (λ _. refl) {state} {PUTS} {it} (each {law} {it} {fit}.0) {fit}.1"
+            return f"goes-packed {head} {kind} (λ _. refl) {state} {self.puts()} {it} (each {law} {it} {fit}.0) {fit}.1"
         reads = f"(shapes.read_list {blank} {read})"
         if field.shape == "loose":
             reads = f"(shapes.read_packed {kind} {blank} {read})"
-        return f"goes-list {head} {state} {reads} {PUTS} (λ _ _. refl) {it} (each {law} {it} {fit})"
+        return f"goes-list {head} {state} {reads} {self.puts()} (λ _ _. refl) {it} (each {law} {it} {fit})"
 
     def oneof(self, field, ring=()):
         """What a oneof's fields do. In a ring that holds it, its type is a copy, and its text goes in the ring's blocks."""
@@ -296,8 +324,9 @@ class Rounds:
                     fits.append(its_fits)
                     agains.append(its_goes)
             out += self.knows(message)
-        steps = " ".join(f"(nested specs.{it.name}-step depth)" for it in ring)
+        steps, wholes = " ".join(f"(nested specs.{it.name}-step depth)" for it in ring), []
         for message in ring:
+            self.begin(message)
             name, fields = message.name, message.fields
             con = self.specs.constructor(name, ring)
             binders = [f"its-{it.name}" for it in fields] + ["its-unknown_fields"]
@@ -315,6 +344,9 @@ class Rounds:
                     blanks.append(self.blank(field))
             its_fits.append(f"Strange {name}-knows depth (length its-unknown_fields) its-unknown_fields")
             fits.insert(0, f"{name}-Fits : (depth : ℕ) → types.{name} → Type 0\n{name}-Fits depth {it} = {' × '.join(its_fits)}\n")
+
+            whole = self.parts(message, "UNKNOWN", lambda it: self.specs.ring_items(message, it, ring)).replace("UNKNOWN", f"specs.{name}-unknown it")
+            wholes.append(whole.replace(f"{name}-parts it =", f"{name}-parts {it} ="))
 
             def state(at, its_type, slot="slot"):
                 values = binders[:at] + [slot] + blanks[at + 1 :] + (["[]"] if at < len(fields) else [])
@@ -364,7 +396,7 @@ class Rounds:
             return "".join(f"  {line}\n" if line else "\n" for line in lines)
 
         fits = [f"pub {text}" for text in fits]
-        return out + "\nabbrev mutual\n" + block(fits) + "\nmutual\n" + block(agains)
+        return out + "\nabbrev mutual\n" + block(fits) + "\nmutual\n" + block([self.unfolding(ring)] if self.unfolding(ring) else []) + block(agains) + "".join(wholes)
 
     def blank(self, field):
         if field.shape in ("oneof", "maybe"):
@@ -383,6 +415,7 @@ abbrev pub {name} : (number : ℕ) → Bool
 """
 
     def message(self, message):
+        self.begin(message)
         name, fields = message.name, message.fields
         oneofs = "".join(self.oneof(field) for field in fields if field.shape == "oneof")
         fits = " × ".join(
@@ -414,10 +447,10 @@ abbrev pub {name}-Fits : (depth : ℕ) → types.{name} → Type 0
 
 pub {name}-again : (depth : ℕ) (it : types.{name}) → {name}-Fits depth it
     → onward (specs.{name}-step depth) depth specs.{name}-empty (specs.{name}-wire it) ≡ Some it
-{name}-again depth it ({binders}) =
+{self.unfolding([message])}{name}-again depth it ({binders}) =
     {''.join(parts)}keeps_strange {step} depth {name}-knows {state(len(fields))}
         (λ kept field not. grind only not) (length it.unknown_fields) [] it.unknown_fields strange
-"""
+{self.parts(message, 'it.unknown_fields', lambda it: self.specs.items(it, f'it.{it.name}'))}"""
 
     def text(self):
         library = self.library

@@ -2,13 +2,22 @@
 from Rattle.protobuf.specs.Fields use Field, Value, bytes, fixed32, fixed64, group, records, varint
 from Rattle.protobuf.specs.Messages use as_reading, merged
 from Rattle.protobuf.specs.Readings use Reading, other, settled
-from RattleGenerated.Prelude use Option, Some, ℕ
+from RattleGenerated.Prelude use Bool, None, Option, Some, ℕ
 from native.Bool use eqb
 from native.List use length
 from std.Bool use cond
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub shown : {A B : Type 0} → Option A → (A → B) → Option B
+shown None _ = None
+shown (Some it) show = Some (show it)
 
 mod _ {A B : Type 0} where
+  -- The value of the last pair with this key, or else what an earlier one had.
+  abbrev pub last_value : (A → A → Bool) → (key : A) → Option B → List (A × B) → Option B
+  last_value _ _ found [] = found
+  last_value same key found ((its_key, value) ∷ rest) = last_value same key (cond (same its_key key) (Some value) found) rest
+
   abbrev pub of_pair : (A → Value) → (B → Value) → A × B → Value
   of_pair key_of value_of (key, value) = bytes (records [ (1, key_of key), (2, value_of value) ])
 

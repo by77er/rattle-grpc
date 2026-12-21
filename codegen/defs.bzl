@@ -2,7 +2,15 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
-_FILES = ["src/lib.rt", "specs/Lib.antt", "specs/Rounds.antt", "proofs/Lib.antt", "proofs/Invariants.antt"]
+_FILES = [
+    "src/lib.rt",
+    "specs/Lib.antt",
+    "specs/Rounds.antt",
+    "proofs/Lib.antt",
+    "proofs/Rules.antt",
+    "proofs/Large.antt",
+    "proofs/Invariants.antt",
+]
 
 RattleProtoInfo = provider(
     doc = "The .proto files of a crate and of those below it.",

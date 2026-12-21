@@ -238,3 +238,12 @@ pub goes-as : {M : Type 0} {step : M → Field → Option M} {old new new_too : 
     → AllFit items_too × (taken step old items_too ≡ Some new_too)
 goes-as {step = step} {old = old} same same_new (fits, is) =
     (subst AllFit (sym same) fits, ap (taken step old) same ∙ is ∙ ap (λ it. Some it) same_new)
+
+-- For a message whose fields are written in several parts.
+abbrev pub nest : List (List ℕ) → List ℕ → List ℕ
+nest [] rest = rest
+nest (first ∷ others) rest = first ++ nest others rest
+
+pub nest-is : (parts : List (List ℕ)) (rest : List ℕ) → nest parts [] ++ rest ≡ nest parts rest
+nest-is [] rest = refl
+nest-is (first ∷ others) rest = append_assoc first (nest others []) rest ∙ ap (λ its. first ++ its) (nest-is others rest)

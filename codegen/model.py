@@ -103,6 +103,21 @@ class Message:
         self.name, self.proto, self.crate = name, proto, crate
         self.fields, self.reaches, self.ring = [], [], set()
 
+    def parts(self):
+        """The fields in groups, if there are too many for one function's proof."""
+        def goals(field):
+            return len(field.members) if field.shape == "oneof" else 1
+
+        if sum(map(goals, self.fields)) <= 40:
+            return []
+        parts, size = [[]], 0
+        for field in self.fields:
+            if parts[-1] and size + goals(field) > 10:
+                parts, size = parts + [[]], 0
+            parts[-1].append(field)
+            size += goals(field)
+        return parts
+
     def scalars(self):
         """Each numbered field, also those in a oneof."""
         for field in self.fields:

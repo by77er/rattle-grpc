@@ -3,7 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 # Answers the conformance suite's requests, for its own test messages and for the ones of the other tests here.
 rattle_binary(
     name = "testee",
-    # The suite's messages come from a crate that isn't proved: ../README.md says why.
+    # A test program, whose own input and output nobody needs proofs of. The crates below are proved.
     proved = False,
     visibility = ["//tests/protobuf:__pkg__"],
     deps = [

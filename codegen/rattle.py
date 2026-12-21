@@ -160,6 +160,22 @@ pub enum {name} {{
                 for it in field.members:
                     codec = self.codec(it.item, it.boxed)
                     its = f"{field.type}::{it.name}"
+                    if message.parts():
+                        # One way out, so that the function's proof is one goal.
+                        reads.append(
+                            f"""        {it.number} => match &mut message.{field.name} {{
+            Some({its}(item)) => {codec}::read(item, &field.value, depth),
+            _ => {{
+                let mut item = <{codec} as codec::Codec<{self.type_of(it.item, it.boxed)}>>::blank();
+                let found = {codec}::read(&mut item, &field.value, depth);
+                if let Ok(true) = &found {{
+                    message.{field.name} = Some({its}(item));
+                }}
+                found
+            }}
+        }},"""
+                        )
+                        continue
                     reads.append(
                         f"""            {it.number} => match &mut self.{field.name} {{
                 Some({its}(item)) => {codec}::read(item, &field.value, depth)?,
@@ -178,10 +194,55 @@ pub enum {name} {{
                 sizes.append(f"shape::size_{self.shape(field)}{call})")
                 puts.append(f"shape::put_{self.shape(field)}{call}, out);")
                 reads.append(f"            {field.number} => {self.read(field)}?,")
+        return self.whole(message, total, types, blanks, sizes, puts, reads)
+
+    def parts(self, message, total, sizes, puts, reads):
+        """A function for each part of a message with many fields, and what calls them."""
+        name, out, its_sizes, its_puts = message.name, "", [], []
+        ring = [it for it in self.library.own if it in message.ring]
+        nested = "".join(f"(specs.nested specs.{it.name}-step depth) " for it in ring)
+        fields, numbers = 0, 0
+        for at, part in enumerate(message.parts(), 1):
+            count = sum(len(it.members) if it.shape == "oneof" else 1 for it in part)
+            size = "".join(f"    let size = size.saturating_add({it});\n" for it in reversed(sizes[fields : fields + len(part)]))
+            put = "".join(f"    {it}\n" for it in puts[fields : fields + len(part)])
+            read = "\n".join(it.replace(", depth)?,", ", depth),") for it in reads[numbers : numbers + count])
+            fields, numbers = fields + len(part), numbers + count
+            others = f"merge_{name}_{at + 1}(message, field, depth)" if at < len(message.parts()) else "Ok(false)"
+            text = f"""
+{total}fn size_{name}_{at}(message: &{name}) -> u64
+    ensures {{ result ≡ specs.capped (length (specs.{name}-part-{at} message.now)) }}
+{{
+    let size = 0u64;
+{size}    size
+}}
+
+{total}fn put_{name}_{at}(message: &{name}, out: &mut vec::Vec<u8>)
+    ensures {{ out.new ≡ out.old ++ specs.{name}-part-{at} message.now }}
+{{
+{put}}}
+
+{total}fn merge_{name}_{at}(message: &mut {name}, field: &field::Field<'_>, depth: u32) -> result::Result<bool, error::DecodeError>
+    ensures {{ specs.same_slot result message.new message.old (specs.{name}-take-{at} {nested}depth message.old (specs.field_seen field.now)) }}
+{{
+    match field.number {{
+{read}
+        _ => {others},
+    }}
+}}
+"""
+            out += text.replace("self.", "message.")
+            its_sizes.append(f"size_{name}_{at}(self)")
+            its_puts.append(f"put_{name}_{at}(self, out);")
+        return out, its_sizes, its_puts, f"merge_{name}_1(self, field, depth)?"
+
+    def whole(self, message, total, types, blanks, sizes, puts, reads):
+        name, parts, nl = message.name, "", "\n"
+        known = f"match field.number {{\n{nl.join(reads)}\n            _ => false,\n        }}" if reads else "false"
+        if message.parts():
+            parts, sizes, puts, known = self.parts(message, total, sizes, puts, reads)
         sum_of = "".join(f"        let size = size.saturating_add({size});\n" for size in reversed(sizes))
         put_all = "".join(f"        {put}\n" for put in puts)
-        nl = "\n"
-        known = f"match field.number {{\n{nl.join(reads)}\n            _ => false,\n        }}" if reads else "false"
         return f"""
 /// `{message.proto}`
 #[derive(Clone, Drop, PartialEq, Debug)]
@@ -217,7 +278,7 @@ impl message::Message for {name} {{
         Ok(())
     }}
 }}
-"""
+{parts}"""
 
     def service(self, path, service):
         name, small, methods, arms = service.name, snake(service.name), [], []

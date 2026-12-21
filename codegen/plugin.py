@@ -33,6 +33,8 @@ def files(request):
         "specs/Lib.antt": Specs(library).text(),
         "specs/Rounds.antt": Rounds(library).text(),
         "proofs/Lib.antt": Proofs(library).text(),
+        "proofs/Rules.antt": Proofs(library).rules(),
+        "proofs/Large.antt": Proofs(library).large(),
         "proofs/Invariants.antt": Proofs(library).invariants(),
     }
 
