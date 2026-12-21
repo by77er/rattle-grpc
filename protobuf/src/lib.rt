@@ -12,6 +12,7 @@ pub mod field;
 pub mod message;
 pub mod pair;
 pub mod scalar;
+pub mod service;
 pub mod shape;
 pub mod varint;
 pub mod word;

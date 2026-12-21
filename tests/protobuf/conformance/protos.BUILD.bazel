@@ -1,0 +1,8 @@
+# MODULE.bazel takes away the archive's own BUILD files, so that its .proto files are this package's.
+exports_files(
+    [
+        "conformance/conformance.proto",
+        "src/google/protobuf/test_messages_proto3.proto",
+    ],
+    visibility = ["//visibility:public"],
+)

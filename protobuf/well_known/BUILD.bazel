@@ -1,0 +1,21 @@
+load("//codegen:defs.bzl", "rattle_proto_library")
+
+# The types that come with the Protobuf compiler, such as Timestamp and Any.
+rattle_proto_library(
+    name = "well_known",
+    srcs = ["@protoc//:include/google/protobuf/%s.proto" % name for name in [
+        "any",
+        "api",
+        "duration",
+        "empty",
+        "field_mask",
+        "source_context",
+        "struct",
+        "timestamp",
+        "type",
+        "wrappers",
+    ]],
+    proved = False,
+    strip_import_prefix = "include",
+    visibility = ["//visibility:public"],
+)

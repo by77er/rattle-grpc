@@ -39,3 +39,21 @@ register_toolchains(
     "@rust_toolchains//:all",
     dev_dependency = True,
 )
+
+# The conformance suite, from the Bazel Central Registry. Only this repository's own tests need it.
+bazel_dep(
+    name = "protobuf",
+    version = "36.2",
+    dev_dependency = True,
+)
+
+# The suite's own .proto files, from the same archive, since that module shows them only to itself.
+http_archive(
+    name = "conformance_protos",
+    dev_dependency = True,
+    build_file = "//tests/protobuf/conformance:protos.BUILD.bazel",
+    patch_cmds = ["find . -mindepth 2 '(' -name BUILD -o -name BUILD.bazel ')' -delete"],
+    sha256 = "9ce44c3890ee93f8f403db2198ebd711fcf8beae3d13f18a36f5bc1458748f40",
+    strip_prefix = "protobuf-36.2",
+    url = "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protobuf-36.2.bazel.tar.gz",
+)

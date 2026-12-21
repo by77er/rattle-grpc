@@ -1,0 +1,48 @@
+-- That what is written reads back: tags, values, and whole fields.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Field, Value, bytes, field_in, fixed32, fixed64, group, kind_of, payload, record_of, tag_in, tag_of, value_in, varint, with_raw
+from Rattle.protobuf.specs.Lemmas.Varints use varint-again, varint-small
+from Rattle.protobuf.specs.Lemmas.Words use little-length, word-again
+from Rattle.protobuf.specs.Varints use varint_in, varint_of
+from Rattle.protobuf.specs.Words use little, word_of
+from RattleGenerated.Prelude use None, Option, Some, drop, length, take, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from native.List use drop_left, length-append, take_left
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- The values that a field can hold: what a size or a number has room for. A group is only ever read.
+abbrev pub Fits : Value → Type 0
+Fits (varint n) = n < 2 ^ 64
+Fits (fixed64 n) = n < 2 ^ 64
+Fits (bytes its) = length its < 2 ^ 64
+Fits group = ⊥
+Fits (fixed32 n) = n < 2 ^ 32
+
+abbrev pub IsNumber : ℕ → Type 0
+IsNumber number = (1 ≤ number) × (number < 2 ^ 29)
+
+pub number-again : (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → varint_in 10 (varint_of n ++ rest) ≡ Some (n, rest)
+number-again n rest small = varint-again 9 n n rest omega small
+
+pub tag-again : (number kind : ℕ) (rest : List ℕ) → IsNumber number → kind ≤ 5
+    → tag_in (tag_of number kind ++ rest) ≡ Some (number, kind, rest)
+unfolding tag_in
+tag-again number kind rest is few =
+    grind (number-again (number * 8 + kind) rest)
+
+pub value-again : (value : Value) (rest : List ℕ) → Fits value
+    → value_in (kind_of value) (payload value ++ rest) ≡ Some (value, rest)
+unfolding value_in
+value-again (varint n) rest fits = grind (number-again n rest)
+value-again (fixed64 n) rest fits = grind (word-again 8 n rest, little-length 8 n, drop_left (little 8 n) rest, length-append)
+value-again (bytes its) rest fits =
+    grind (number-again (length its) (its ++ rest), append_assoc, take_left its rest, drop_left its rest, length-append)
+value-again group rest fits = absurd fits
+value-again (fixed32 n) rest fits = grind (word-again 4 n rest, little-length 4 n, drop_left (little 4 n) rest, length-append)
+
+pub field-again : (depth number : ℕ) (value : Value) (rest : List ℕ) → IsNumber number → Fits value
+    → field_in depth (record_of number value ++ rest)
+      ≡ Some (record { number = number; value = value; raw = record_of number value }, rest)
+unfolding field_in
+field-again depth number value rest is fits =
+    grind (tag-again number (kind_of value) (payload value ++ rest), value-again value rest, append_assoc, take_left (record_of number value) rest, length-append)

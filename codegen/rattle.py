@@ -15,26 +15,26 @@ class Code:
 
     def type_of(self, item, boxed=False):
         if item.scalar:
-            return item.scalar[0]
+            return {"String": "string::String", "Vec<u8>": "vec::Vec<u8>"}.get(item.scalar[0], item.scalar[0])
         path = self.path(item.message)
-        return f"Box<{path}>" if boxed else path
+        return f"boxed::Box<{path}>" if boxed else path
 
     def codec(self, item, boxed=False):
-        return item.scalar[1] if item.scalar else "Boxed" if boxed else "Nested"
+        return f"scalar::{item.scalar[1]}" if item.scalar else "message::Boxed" if boxed else "message::Nested"
 
     def field_type(self, field):
         if field.shape == "oneof":
-            return f"Option<{field.type}>"
+            return f"option::Option<{field.type}>"
         its = self.type_of(field.item, field.boxed)
         if field.shape == "map":
-            return f"Vec<({self.type_of(field.key)}, {its})>"
-        return {"single": its, "member": its, "maybe": f"Option<{its}>"}.get(field.shape, f"Vec<{its}>")
+            return f"vec::Vec<({self.type_of(field.key)}, {its})>"
+        return {"single": its, "member": its, "maybe": f"option::Option<{its}>"}.get(field.shape, f"vec::Vec<{its}>")
 
     def generics(self, field):
         """The type of the items of a field, and their codec."""
         its, codec = self.type_of(field.item, field.boxed), self.codec(field.item, field.boxed)
         if field.shape == "map":
-            return f"({self.type_of(field.key)}, {its}), Pair<{self.codec(field.key)}, {codec}>"
+            return f"({self.type_of(field.key)}, {its}), pair::Pair<{self.codec(field.key)}, {codec}>"
         return f"{its}, {codec}"
 
     def shape(self, field):
@@ -48,7 +48,7 @@ class Code:
         for message in self.library.own:
             parts += [self.oneof(message, field) for field in message.fields if field.shape == "oneof"]
             parts.append(self.message(message))
-        # parts += [self.service(path, service) for path, service in self.library.services]
+        parts += [self.service(path, service) for path, service in self.library.services]
         return "\n".join(parts)
 
     def head(self):
@@ -58,18 +58,10 @@ class Code:
 #![total]
 #![never_panics]
 
-use protobuf::codec::Codec;
-use protobuf::error::DecodeError;
-use protobuf::field::{Field, Value};
-use protobuf::message::{Boxed, Message, Nested};
-use protobuf::pair::Pair;
-use protobuf::scalar::{
-    Boolean, Bytes, Double, Fixed32, Fixed64, Float, Int32, Int64, SFixed32, SFixed64, SInt32, SInt64, Text, UInt32, UInt64,
-};
-use protobuf::shape;
-use std::boxed::Box;
-use std::string::String;
-use std::vec::Vec;
+use protobuf::codec::{self, Codec as _};
+use protobuf::message::{self, Message as _};
+use protobuf::{error, field, pair, scalar, service, shape};
+use std::{boxed, future, option, result, string, vec};
 """
 
     def enum(self, name, enum):
@@ -89,10 +81,10 @@ pub enum {name} {{
 }}
 
 impl {name} {{
-    pub fn from_number(number: i32) -> Option<{name}> {{
+    pub fn from_number(number: i32) -> option::Option<{name}> {{
         match number {{
 {arms}
-            _ => None,
+            _ => option::Option::None,
         }}
     }}
 
@@ -121,7 +113,7 @@ pub enum {name} {{
 {lines}
 }}
 
-fn put_{name}(item: &Option<{name}>, out: &mut Vec<u8>)
+fn put_{name}(item: &option::Option<{name}>, out: &mut vec::Vec<u8>)
     ensures {{ out.new ≡ out.old ++ specs.records ({spec} item.now) }}
 {{
     match item {{
@@ -130,7 +122,7 @@ fn put_{name}(item: &Option<{name}>, out: &mut Vec<u8>)
     }}
 }}
 
-fn size_{name}(item: &Option<{name}>) -> u64
+fn size_{name}(item: &option::Option<{name}>) -> u64
     ensures {{ result ≡ specs.capped (length (specs.records ({spec} item.now))) }}
 {{
     match item {{
@@ -158,7 +150,7 @@ fn size_{name}(item: &Option<{name}>) -> u64
             elif field.shape == "single":
                 blanks.append(f"{field.name}: {self.codec(field.item)}::blank()")
             else:
-                blanks.append(f"{field.name}: Vec::new()")
+                blanks.append(f"{field.name}: vec::Vec::new()")
             if field.shape == "oneof":
                 sizes.append(f"size_{field.type}(&self.{field.name})")
                 puts.append(f"put_{field.type}(&self.{field.name}, out);")
@@ -169,7 +161,7 @@ fn size_{name}(item: &Option<{name}>) -> u64
                         f"""            {it.number} => match &mut self.{field.name} {{
                 Some({its}(item)) => {codec}::read(item, &field.value, depth)?,
                 _ => {{
-                    let mut item = <{codec} as Codec<{self.type_of(it.item, it.boxed)}>>::blank();
+                    let mut item = <{codec} as codec::Codec<{self.type_of(it.item, it.boxed)}>>::blank();
                     let found = {codec}::read(&mut item, &field.value, depth)?;
                     if found {{
                         self.{field.name} = Some({its}(item));
@@ -193,16 +185,16 @@ fn size_{name}(item: &Option<{name}>) -> u64
 pub struct {name} {{
 {types}
     /// Fields that this type doesn't have, as they came. They are written after the others.
-    pub unknown_fields: Vec<u8>,
+    pub unknown_fields: vec::Vec<u8>,
 }}
 
-impl Message for {name} {{
+impl message::Message for {name} {{
     ghost empty = {{ specs.{name}-empty }};
     ghost wire = {{ specs.{name}-wire }};
     ghost step = {{ specs.{name}-step }};
 
     fn new() -> {name} {{
-        {name} {{ {', '.join(blanks + ['unknown_fields: Vec::new()'])} }}
+        {name} {{ {', '.join(blanks + ['unknown_fields: vec::Vec::new()'])} }}
     }}
 
     fn encoded_len(&self) -> u64 {{
@@ -210,11 +202,11 @@ impl Message for {name} {{
 {sum_of}        size
     }}
 
-    fn put(&self, out: &mut Vec<u8>) {{
+    fn put(&self, out: &mut vec::Vec<u8>) {{
 {put_all}        shape::put_unknown(&self.unknown_fields, out);
     }}
 
-    fn merge_field(&mut self, field: &Field<'_>, depth: u32) -> Result<(), DecodeError> {{
+    fn merge_field(&mut self, field: &field::Field<'_>, depth: u32) -> result::Result<(), error::DecodeError> {{
         let known = {known};
         if !known {{
             shape::put_unknown(field.raw, &mut self.unknown_fields);
@@ -225,29 +217,35 @@ impl Message for {name} {{
 """
 
     def service(self, path, service):
-        methods = []
+        methods, tick = [], "'"
         for method in service.method:
             takes = self.path(self.library.messages[method.input_type])
             gives = self.path(self.library.messages[method.output_type])
-            generics, inputs, output = [], [], gives
+            inputs, output = [], gives
             if method.client_streaming:
-                generics.append(f"R: Source<{takes}>")
-                inputs.append("requests: &mut R")
+                inputs.append(f"requests: service::Requests<'a, C, {takes}>")
             else:
                 inputs.append(f"request: {takes}")
             if method.server_streaming:
-                generics.append(f"W: Sink<{gives}>")
-                inputs.append("replies: &mut W")
+                inputs.append(f"replies: service::Replies<'a, C, {gives}>")
                 output = "()"
-            generics = f"<{', '.join(generics)}>" if generics else ""
+            streams = method.client_streaming or method.server_streaming
             methods.append(
-                f"    /// `/{path}/{method.name}`\n    async fn {snake(method.name)}{generics}"
-                f"(&self, call: &C, {', '.join(inputs)}) -> Result<{output}, E>;"
+                f"    /// The call `/{path}/{method.name}`.\n    fn {snake(method.name)}{'<' + tick + 'a>' if streams else ''}"
+                f"(&self, call: &{tick + 'a ' if streams else ''}C, {', '.join(inputs)})"
+                f" -> impl future::Future<Output = result::Result<{output}, E>> + Drop{' where C: ' + tick + 'a' if streams else ''};"
             )
         body = "\n\n".join(methods)
+        paths = "\n".join(
+            f"pub const {snake(service.name).upper()}_{snake(method.name).upper()}: &str = \"/{path}/{method.name}\";"
+            for method in service.method
+        )
         return f"""
-/// `{path}`. `C` is what the server says of a call, such as its metadata, and `E` is how a call fails.
-pub trait {service.name}<C, E> {{
+// The path of each call of `{path}`.
+{paths}
+
+/// `{path}`, as `protobuf::service` describes it.
+pub trait {service.name}<C: service::Call, E> {{
 {body}
 }}
 """

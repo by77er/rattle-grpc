@@ -1,0 +1,8 @@
+load("//codegen:defs.bzl", "rattle_proto_library")
+
+rattle_proto_library(
+    name = "requests",
+    srcs = ["@conformance_protos//:conformance/conformance.proto"],
+    strip_import_prefix = "conformance",
+    visibility = ["//tests/protobuf:__subpackages__"],
+)

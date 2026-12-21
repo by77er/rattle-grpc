@@ -1,0 +1,133 @@
+//! A program under test, as the Protobuf conformance suite wants it.
+//!
+//! It reads a request and writes a response until its input ends. Before each is its size, as 4 bytes, lowest first.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::io;
+use std::string::String;
+use std::vec::Vec;
+
+use demo::Shape;
+use protobuf::error::DecodeError;
+use protobuf::message::{decode, encode, Message};
+use requests::{ConformanceRequest_Payload, ConformanceResponse_Result, ConformanceRequest, ConformanceResponse};
+use ring::Tree;
+use test_messages::TestAllTypesProto3;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+/// The suite's number for the binary format.
+const BINARY: i32 = 1;
+
+/// The next `size` bytes of the input, or `None` if it ends first.
+fn read_exact(size: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buffer = [0; 4096];
+    while out.len() < size {
+        let left = size - out.len();
+        let most = if left < 4096 { left } else { 4096 };
+        match io::read(INPUT, buffer.split_at_mut(most).0) {
+            Ok(count) => {
+                if count == 0 || count > most {
+                    return None;
+                }
+                out.extend_from_slice(buffer.split_at(count).0);
+            }
+            Err(_) => return None,
+        }
+    }
+    Some(out)
+}
+
+fn write_all(mut bytes: &[u8]) -> bool {
+    while bytes.len() > 0 {
+        match io::write(OUTPUT, bytes) {
+            Ok(count) => {
+                if count > bytes.len() {
+                    return false;
+                }
+                bytes = bytes.split_at(count).1;
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn name(error: DecodeError) -> String {
+    String::from(match error {
+        DecodeError::Truncated => "truncated",
+        DecodeError::BadTag => "bad tag",
+        DecodeError::BadGroup => "bad group",
+        DecodeError::TooDeep => "too deep",
+        DecodeError::TooLong => "too long",
+        DecodeError::NotUtf8 => "not UTF-8",
+        DecodeError::WrongType => "wrong type",
+    })
+}
+
+/// Reads and writes one message, and checks that the size it gives is right and that what it wrote reads back.
+fn round<M: Message>(bytes: &[u8]) -> ConformanceResponse_Result {
+    let message = match decode::<M>(bytes) {
+        Ok(message) => message,
+        Err(error) => return ConformanceResponse_Result::ParseError(name(error)),
+    };
+    let written = encode(&message);
+    if written.len() as u64 != message.encoded_len() {
+        return ConformanceResponse_Result::RuntimeError(String::from("the size is wrong"));
+    }
+    match decode::<M>(&written) {
+        Ok(again) => {
+            if encode(&again) != written {
+                return ConformanceResponse_Result::RuntimeError(String::from("a second round differs"));
+            }
+        }
+        Err(error) => return ConformanceResponse_Result::RuntimeError(name(error)),
+    }
+    ConformanceResponse_Result::ProtobufPayload(written)
+}
+
+fn answer(request: &ConformanceRequest) -> ConformanceResponse_Result {
+    if request.requested_output_format != BINARY {
+        return ConformanceResponse_Result::Skipped(String::from("only the binary format is supported"));
+    }
+    let bytes: &[u8] = match &request.payload {
+        Some(ConformanceRequest_Payload::ProtobufPayload(bytes)) => bytes,
+        _ => return ConformanceResponse_Result::Skipped(String::from("only the binary format is supported")),
+    };
+    match request.message_type.as_str() {
+        "protobuf_test_messages.proto3.TestAllTypesProto3" => round::<TestAllTypesProto3>(bytes),
+        "demo.v1.Shape" => round::<Shape>(bytes),
+        "ring.Tree" => round::<Tree>(bytes),
+        _ => ConformanceResponse_Result::Skipped(String::from("only proto3 is supported")),
+    }
+}
+
+fn main() -> u8 {
+    loop {
+        let size = match read_exact(4) {
+            Some(size) => size,
+            None => return 0,
+        };
+        let size = match size.as_slice() {
+            [a, b, c, d] => u32::from_le_bytes([*a, *b, *c, *d]),
+            _ => return 1,
+        };
+        let request = match read_exact(size as usize) {
+            Some(request) => request,
+            None => return 1,
+        };
+        let result = match decode::<ConformanceRequest>(&request) {
+            Ok(request) => answer(&request),
+            Err(error) => ConformanceResponse_Result::RuntimeError(name(error)),
+        };
+        let mut response = ConformanceResponse::new();
+        response.result = Some(result);
+        let response = encode(&response);
+        if !write_all(&(response.len() as u32).to_le_bytes()) || !write_all(&response) {
+            return 1;
+        }
+    }
+}

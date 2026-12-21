@@ -1,0 +1,6 @@
+load("//codegen:defs.bzl", "rattle_proto_library")
+
+rattle_proto_library(
+    name = "ring",
+    srcs = ["ring.proto"],
+)

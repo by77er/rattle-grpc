@@ -1,0 +1,20 @@
+syntax = "proto3";
+package ring;
+
+// A message that holds itself in each way that it can.
+message Tree {
+  int32 value = 1;
+  Tree left = 2;
+  repeated Tree rest = 3;
+  map<int32, Tree> named = 4;
+  oneof kind {
+    Tree one = 5;
+    Other two = 6;
+    string label = 7;
+  }
+}
+
+message Other {
+  Tree back = 1;
+  repeated sint32 marks = 2;
+}

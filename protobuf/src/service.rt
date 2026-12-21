@@ -1,0 +1,88 @@
+//! What generated service traits are made of: a call, the messages that it streams in, and those that it streams out.
+//!
+//! A service has one trait with an async method per call. `C` is the server's type for a call, with its metadata and its
+//! deadline, say. `E` is how a call fails, such as a gRPC status. The method's parameters go by the kind of call:
+//!
+//! | Kind | Takes | Gives |
+//! |---|---|---|
+//! | unary | `call: &C`, `request: T` | `Result<U, E>` |
+//! | client streaming | `call: &'a C`, `requests: Requests<'a, C, T>` | `Result<U, E>` |
+//! | server streaming | `call: &'a C`, `request: T`, `replies: Replies<'a, C, U>` | `Result<(), E>` |
+//! | two-way streaming | `call: &'a C`, `requests: Requests<'a, C, T>`, `replies: Replies<'a, C, U>` | `Result<(), E>` |
+//!
+//! An impl can write each method as an `async fn`. The trait has it as a `fn` that gives a future, to say that a server may
+//! drop that before it ends, as it does when a client cancels.
+//!
+//! Where `E` has a `From<Closed>`, a method can use `?` on what a stream gives.
+
+use std::future::Future;
+use std::marker::PhantomData;
+use std::vec::Vec;
+
+use crate::error::DecodeError;
+use crate::message::{decode, encode, Message};
+
+/// A stream that broke off: the call was cancelled, its connection was lost, or a message in it couldn't be read.
+/// The server knows which, and tells the client if it still can. Nothing more comes from the stream, or goes out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Closed;
+
+/// What a server has to give for calls to stream messages, each as its bytes.
+/// The methods share the call, so that one part of a method may wait for a request while another sends a reply.
+pub trait Call {
+    /// The next message that came in, or `None` after the last.
+    fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop;
+
+    /// Sends a message, and waits while the other side has no room for it.
+    fn send(&self, message: Vec<u8>) -> impl Future<Output = Result<(), Closed>> + Drop;
+
+    /// The last message that came in can't be read. The method that asked for it gets `Closed`.
+    fn refuse(&self, error: DecodeError);
+}
+
+/// The messages that come in, one by one.
+pub struct Requests<'a, C, T> {
+    call: &'a C,
+    of: PhantomData<T>,
+}
+
+impl<'a, C: Call, T: Message> Requests<'a, C, T> {
+    pub fn new(call: &'a C) -> Requests<'a, C, T> {
+        Requests { call, of: PhantomData }
+    }
+
+    /// The next one, or `None` after the last.
+    #[partial]
+    pub async fn next(&mut self) -> Result<Option<T>, Closed> {
+        let bytes = match self.call.receive().await? {
+            Some(bytes) => bytes,
+            None => return Ok(None),
+        };
+        match decode(&bytes) {
+            Ok(message) => Ok(Some(message)),
+            Err(error) => {
+                self.call.refuse(error);
+                Err(Closed)
+            }
+        }
+    }
+}
+
+/// Where messages go out, one by one.
+pub struct Replies<'a, C, T> {
+    call: &'a C,
+    of: PhantomData<T>,
+}
+
+impl<'a, C: Call, T: Message> Replies<'a, C, T> {
+    pub fn new(call: &'a C) -> Replies<'a, C, T> {
+        Replies { call, of: PhantomData }
+    }
+
+    /// Sends one, and waits while the other side has no room for it.
+    #[partial]
+    pub async fn send(&mut self, message: &T) -> Result<(), Closed> {
+        let bytes = encode(message);
+        self.call.send(bytes).await
+    }
+}
