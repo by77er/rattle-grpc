@@ -5,6 +5,7 @@
 # tests/mutations.py is apart, since it takes several minutes. The Protobuf crates have tests/protobuf/run.sh.
 set -e
 cd "$(dirname "$0")/.."
+tests/dependencies.sh
 nice bazel build //core:grpc_core //server:rattle_grpc //tests/interop:interop
 bazel-bin/tests/interop/interop & server=$!
 trap 'kill $server' EXIT

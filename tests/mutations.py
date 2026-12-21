@@ -103,6 +103,7 @@ def refusal(root, work, mutation):
         ["nice", "-n", "15", f"{package}/{trial}"], cwd=copy / "_main", text=True, capture_output=True,
         env={**os.environ, "RATTLE_DEV_STATE": str(copy / "state")}, check=False)
     output = run.stdout + run.stderr
+    shutil.rmtree(copy, ignore_errors=True)
     if run.returncode == 0:
         return None
     if len(sys.argv) > 1:

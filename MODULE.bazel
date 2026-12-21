@@ -11,7 +11,8 @@ local_path_override(
 )
 
 # What the gRPC server is made of. The Protobuf crates don't need these.
-bazel_dep(name = "rattle_async")
+# Only the examples and tests use this runtime.
+bazel_dep(name = "rattle_async", dev_dependency = True)
 local_path_override(
     module_name = "rattle_async",
     path = "../rattle-async",
