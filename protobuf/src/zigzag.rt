@@ -1,0 +1,16 @@
+//! Zigzag: signed numbers as unsigned ones, so that those near 0 are short. 0, -1, 1, -2 become 0, 1, 2, 3.
+
+ghost { from Rattle.protobuf.specs.Zigzags use unzigzag, zigzag };
+
+pub fn encode(value: i64) -> u64
+    ensures { result ≡ zigzag value }
+{
+    if value < 0 { (-(value + 1)).cast_unsigned() * 2 + 1 } else { value.cast_unsigned() * 2 }
+}
+
+pub fn decode(value: u64) -> i64
+    ensures { result ≡ unzigzag value }
+{
+    let half = (value / 2).cast_signed();
+    if value % 2 == 0 { half } else { -half - 1 }
+}

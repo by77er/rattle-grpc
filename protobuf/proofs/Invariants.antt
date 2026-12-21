@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.protobuf.crate.given use varint-put-given, varint-read_within-size-type, varint-size-size-type
+from Rattle.protobuf.specs.Varints use varint_of, varint_with
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌≤◌
+from std.List use ◌++◌
+
+abbrev pub varint-read_within-size {𝓁} : varint-read_within-size-type {𝓁}
+varint-read_within-size bytes left = left
+
+abbrev pub varint-size-size {𝓁} : varint-size-size-type {𝓁}
+varint-size-size value = value
+
+abbrev pub varint-put {𝓁} : varint-put-given {𝓁, _}
+varint-put = record {
+  loop-value = λ now.
+      (left : ℕ) → now.value ≤ left → now.out.old ++ varint_with left now.value ≡ now.args.out.old ++ varint_of now.args.value;
+  loop-value-measure = λ now. now.value;
+}

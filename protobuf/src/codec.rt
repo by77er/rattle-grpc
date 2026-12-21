@@ -1,0 +1,45 @@
+//! How the items of a field are written, whatever their type.
+
+ghost { from Rattle.protobuf.specs.Fields use Value, capped, payload, value_seen };
+ghost { from Rattle.protobuf.specs.Readings use Reading, same_slot };
+
+use std::vec::Vec;
+
+use crate::error::DecodeError;
+use crate::field::Value;
+
+/// How a `T` is written as a field's value.
+pub trait Codec<T: Drop> {
+    /// The value that stands for an item.
+    ghost value_of: { T → Value };
+    /// What a value makes of an item. It replaces a number or a string, and is merged into a message.
+    /// Messages in it may nest up to this many levels.
+    ghost read_from: { ℕ → T → Value → Reading T };
+    /// What a field holds that isn't on the wire.
+    ghost blank_item: { T };
+    /// Whether proto3 leaves such a field out.
+    ghost left_out: { T → Bool };
+    /// The wire type.
+    ghost its_kind: { ℕ };
+
+    fn blank() -> T
+        ensures { result ≡ blank_item };
+
+    fn is_blank(item: &T) -> bool
+        ensures { result ≡ left_out item.now };
+
+    fn kind() -> u32
+        ensures { result ≡ its_kind };
+
+    /// The size of the value without its tag, or `u64::MAX` if it is larger.
+    fn size(item: &T) -> u64
+        ensures { result ≡ capped (length (payload (value_of item.now))) };
+
+    fn put(item: &T, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ payload (value_of item.now) };
+
+    /// `Ok(false)` if the value has another wire type, and then the item stays as it was.
+    /// After an error, it may be anything.
+    fn read(slot: &mut T, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError>
+        ensures { same_slot result slot.new slot.old (read_from depth slot.old (value_seen value.now)) };
+}

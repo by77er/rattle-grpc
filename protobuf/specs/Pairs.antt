@@ -1,0 +1,27 @@
+-- A map's items: messages with the key in field 1 and the value in field 2.
+from Rattle.protobuf.specs.Fields use Field, Value, bytes, fixed32, fixed64, group, records, varint
+from Rattle.protobuf.specs.Messages use as_reading, merged
+from Rattle.protobuf.specs.Readings use Reading, other, settled
+from RattleGenerated.Prelude use Option, Some, ℕ
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use [], ◌∷◌
+
+mod _ {A B : Type 0} where
+  abbrev pub of_pair : (A → Value) → (B → Value) → A × B → Value
+  of_pair key_of value_of (key, value) = bytes (records [ (1, key_of key), (2, value_of value) ])
+
+  abbrev pub pair_step : (A → Value → Reading A) → (B → Value → Reading B) → A × B → Field → Option (A × B)
+  pair_step read_key read_value (key, value) field =
+      cond (eqb field.number 1) (settled (key, value) (λ it. (it, value)) (read_key key field.value))
+        (cond (eqb field.number 2) (settled (key, value) (λ it. (key, it)) (read_value value field.value))
+          (Some (key, value)))
+
+  abbrev pub to_pair : (depth : ℕ) → (A → Value → Reading A) → (B → Value → Reading B) → A × B → Value → Reading (A × B)
+  to_pair depth read_key read_value pair (bytes its) =
+      as_reading (merged (pair_step read_key read_value) depth (length its) pair its)
+  to_pair _ _ _ _ (varint _) = other
+  to_pair _ _ _ _ (fixed32 _) = other
+  to_pair _ _ _ _ (fixed64 _) = other
+  to_pair _ _ _ _ group = other

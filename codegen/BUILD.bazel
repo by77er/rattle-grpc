@@ -1,0 +1,10 @@
+filegroup(
+    name = "generator",
+    srcs = glob(["*.py"]),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["protoc-gen-rattle.sh"],
+    visibility = ["//visibility:public"],
+)

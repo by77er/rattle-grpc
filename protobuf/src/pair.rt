@@ -1,0 +1,78 @@
+//! A map's items. On the wire, a map is a repeated message with the key in field 1 and the value in field 2,
+//! so it is a `Vec` of pairs here. If a key comes twice, its last pair counts.
+
+ghost { from Rattle.protobuf.specs.Fields use capped, payload, tag_of };
+ghost { use Rattle.protobuf.specs.Pairs as pairs };
+ghost { from Rattle.protobuf.specs.Messages use merged };
+
+use std::marker::PhantomData;
+use std::vec::Vec;
+
+use crate::codec::Codec;
+use crate::error::DecodeError;
+use crate::field::{self, Value, BYTES};
+use crate::shape::{put_one, size_one};
+use crate::varint;
+
+/// The codec of a map's pairs, from those of its keys and of its values.
+pub struct Pair<K, V>(PhantomData<(K, V)>);
+
+/// The value for this key.
+pub fn get<'a, K: PartialEq, V>(map: &'a Vec<(K, V)>, key: &K) -> Option<&'a V> {
+    let mut left = map.len();
+    while left > 0 {
+        left -= 1;
+        if map[left].0 == *key {
+            return Some(&map[left].1);
+        }
+    }
+    None
+}
+
+impl<A: Drop, B: Drop, K: Codec<A>, V: Codec<B>> Codec<(A, B)> for Pair<K, V> {
+    ghost value_of = { pairs.of_pair K-Codec.value_of V-Codec.value_of };
+    ghost read_from = { λ depth. pairs.to_pair depth (K-Codec.read_from depth) (V-Codec.read_from depth) };
+    ghost blank_item = { (K-Codec.blank_item, V-Codec.blank_item) };
+    ghost left_out = { λ _. false };
+    ghost its_kind = { 2 };
+
+    fn blank() -> (A, B) {
+        (K::blank(), V::blank())
+    }
+
+    fn is_blank(_item: &(A, B)) -> bool {
+        false
+    }
+
+    fn kind() -> u32 {
+        BYTES
+    }
+
+    fn size(item: &(A, B)) -> u64 {
+        let size = size_one::<A, K>(1, &item.0).saturating_add(size_one::<B, V>(2, &item.1));
+        varint::size(size).saturating_add(size)
+    }
+
+    fn put(item: &(A, B), out: &mut Vec<u8>) {
+        varint::put(out, size_one::<A, K>(1, &item.0).saturating_add(size_one::<B, V>(2, &item.1)));
+        put_one::<A, K>(1, &item.0, out);
+        put_one::<B, V>(2, &item.1, out);
+    }
+
+    fn read(slot: &mut (A, B), value: &Value<'_>, depth: u32) -> Result<bool, DecodeError> {
+        let mut left = match value {
+            Value::Bytes(bytes) => *bytes,
+            _ => return Ok(false),
+        };
+        while left.len() > 0 {
+            let (field, rest) = field::read(depth, left)?;
+            if field.number == 1 {
+                K::read(&mut slot.0, &field.value, depth)?;
+            } else if field.number == 2 {
+                V::read(&mut slot.1, &field.value, depth)?;
+            }
+            left = rest;
+        }
+        Ok(true)
+    }
+}

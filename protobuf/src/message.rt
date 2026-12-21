@@ -1,0 +1,163 @@
+//! Messages: the trait that generated types have, and how a whole one is read and written.
+
+ghost { from Rattle.protobuf.specs.Fields use capped, field_seen };
+ghost { use Rattle.protobuf.specs.Fields as fields };
+ghost { from Rattle.protobuf.specs.Messages use merged, same_state };
+
+use std::boxed::Box;
+use std::vec::Vec;
+
+use crate::codec::Codec;
+use crate::error::DecodeError;
+use crate::field::{self, Field, Value, BYTES};
+use crate::varint;
+
+/// How deeply messages and groups may nest, unless you say otherwise. Other implementations have the same limit.
+pub const MOST_LEVELS: u32 = 100;
+
+/// The most bytes in a message, unless you say otherwise: 2^31 - 1, as the specification has it.
+pub const MOST_BYTES: usize = 2_147_483_647;
+
+/// A type that `.proto` files define. The generator writes its impls.
+pub trait Message: Drop {
+    /// A message with no field set.
+    ghost empty: { Self };
+    /// Its bytes: the fields that are set by their number, and then the unknown ones as they came.
+    ghost wire: { Self → List ℕ };
+    /// The message after one more field, or `None` if that field can't be read.
+    /// Messages in that field may nest up to this many levels.
+    ghost step: { ℕ → Self → fields.Field → Option Self };
+
+    fn new() -> Self
+        ensures { result ≡ empty };
+
+    /// How many bytes it takes, or `u64::MAX` if they are more.
+    fn encoded_len(&self) -> u64
+        ensures { result ≡ capped (length (wire self.now)) };
+
+    /// Writes it after what `out` has.
+    fn put(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ wire self.now };
+
+    /// Takes in one field. After an error, the message may be anything.
+    fn merge_field(&mut self, field: &Field<'_>, depth: u32) -> Result<(), DecodeError>
+        ensures { same_state result self.new (step depth self.old (field_seen field.now)) };
+}
+
+/// Takes in the fields of `bytes`, one by one. After an error, the message may be anything.
+pub fn merge<M: Message>(message: &mut M, bytes: &[u8], depth: u32) -> Result<(), DecodeError>
+    ensures { same_state result message.new (merged (M-Message.step depth) depth (length bytes.now) message.old bytes.now) }
+{
+    let mut left = bytes;
+    while left.len() > 0 {
+        let (field, rest) = field::read(depth, left)?;
+        message.merge_field(&field, depth)?;
+        left = rest;
+    }
+    Ok(())
+}
+
+/// The message that `bytes` holds, within the usual limits.
+pub fn decode<M: Message>(bytes: &[u8]) -> Result<M, DecodeError> {
+    decode_within(bytes, MOST_BYTES, MOST_LEVELS)
+}
+
+/// The message that `bytes` holds, if it has up to `most_bytes` bytes, and messages and groups nest up to
+/// `most_levels` levels in it.
+pub fn decode_within<M: Message>(bytes: &[u8], most_bytes: usize, most_levels: u32) -> Result<M, DecodeError> {
+    if bytes.len() > most_bytes {
+        return Err(DecodeError::TooLong);
+    }
+    let mut message = M::new();
+    merge(&mut message, bytes, most_levels)?;
+    Ok(message)
+}
+
+pub fn encode<M: Message>(message: &M) -> Vec<u8>
+    ensures { result ≡ M-Message.wire message.now }
+{
+    let mut out = Vec::new();
+    message.put(&mut out);
+    out
+}
+
+/// A message inside another.
+pub struct Nested;
+
+impl<M: Message> Codec<M> for Nested {
+    ghost value_of = { λ it. fields.bytes (M-Message.wire it) };
+    ghost read_from = { specs.nested M-Message.step };
+    ghost blank_item = { M-Message.empty };
+    ghost left_out = { λ _. false };
+    ghost its_kind = { 2 };
+
+    fn blank() -> M {
+        M::new()
+    }
+
+    fn is_blank(_item: &M) -> bool {
+        false
+    }
+
+    fn kind() -> u32 {
+        BYTES
+    }
+
+    fn size(item: &M) -> u64 {
+        let size = item.encoded_len();
+        varint::size(size).saturating_add(size)
+    }
+
+    fn put(item: &M, out: &mut Vec<u8>) {
+        varint::put(out, item.encoded_len());
+        item.put(out)
+    }
+
+    fn read(slot: &mut M, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Bytes(bytes) => {
+                if depth == 0 {
+                    return Err(DecodeError::TooDeep);
+                }
+                merge(slot, *bytes, depth - 1)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// A message inside another in a `Box`, as one that holds itself has to be.
+pub struct Boxed;
+
+impl<M: Message> Codec<Box<M>> for Boxed {
+    ghost value_of = { λ it. fields.bytes (M-Message.wire it) };
+    ghost read_from = { specs.nested M-Message.step };
+    ghost blank_item = { M-Message.empty };
+    ghost left_out = { λ _. false };
+    ghost its_kind = { 2 };
+
+    fn blank() -> Box<M> {
+        Box::new(M::new())
+    }
+
+    fn is_blank(_item: &Box<M>) -> bool {
+        false
+    }
+
+    fn kind() -> u32 {
+        BYTES
+    }
+
+    fn size(item: &Box<M>) -> u64 {
+        Nested::size(&**item)
+    }
+
+    fn put(item: &Box<M>, out: &mut Vec<u8>) {
+        Nested::put(&**item, out)
+    }
+
+    fn read(slot: &mut Box<M>, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError> {
+        Nested::read(&mut **slot, value, depth)
+    }
+}

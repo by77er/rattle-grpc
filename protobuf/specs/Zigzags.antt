@@ -1,0 +1,12 @@
+-- Zigzag, as the specification's table has it: 2n for n, and 2n - 1 for -n.
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb
+from std.Bool use cond
+
+abbrev pub zigzag : ℤ → ℕ
+zigzag (pos n) = n * 2
+zigzag (negsuc n) = n * 2 + 1
+
+abbrev pub unzigzag : ℕ → ℤ
+unzigzag n = cond (eqb (n % 2) 0) (pos (n / 2)) (negsuc (n / 2))

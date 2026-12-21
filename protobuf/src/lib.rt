@@ -1,0 +1,18 @@
+//! Protocol Buffers' wire format (proto3), with no input or output.
+//!
+//! Each function here is proved to end and never to panic, whatever bytes it is given.
+
+#![targets("x86_64-linux")]
+#![total]
+#![never_panics]
+
+pub mod codec;
+pub mod error;
+pub mod field;
+pub mod message;
+pub mod pair;
+pub mod scalar;
+pub mod shape;
+pub mod varint;
+pub mod word;
+pub mod zigzag;

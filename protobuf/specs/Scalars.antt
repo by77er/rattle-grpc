@@ -1,0 +1,244 @@
+-- How proto3's types other than messages stand for values, as in the table "Scalar Value Types" of its guide.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Numbers.Bits use of_f32, to_f32
+from Rattle.core.specs.Text.Str use is_utf8
+use Rattle.core.specs.Numbers.Int as int
+from Rattle.protobuf.specs.Fields use Value, bytes, fixed32, fixed64, group, varint
+from Rattle.protobuf.specs.Readings use Reading, item, other, refused
+from Rattle.protobuf.specs.Zigzags use unzigzag, zigzag
+from RattleGenerated.Prelude use Bool, false, true, ℕ, ℤ, ◌%◌, ◌^◌, ◌≡◌
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use negsuc, pos
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, not
+from std.List use List, [], ◌∷◌
+
+abbrev pub from_varint : {A : Type 0} → (ℕ → A) → Value → Reading A
+from_varint f (varint n) = item (f n)
+from_varint _ _ = other
+
+abbrev pub from_fixed32 : {A : Type 0} → (ℕ → A) → Value → Reading A
+from_fixed32 f (fixed32 n) = item (f n)
+from_fixed32 _ _ = other
+
+abbrev pub from_fixed64 : {A : Type 0} → (ℕ → A) → Value → Reading A
+from_fixed64 f (fixed64 n) = item (f n)
+from_fixed64 _ _ = other
+
+abbrev pub is_zero : ℤ → Bool
+is_zero (pos n) = eqb n 0
+is_zero (negsuc _) = false
+
+-- `int32`
+
+abbrev pub of_int32 : ℤ → Value
+of_int32 x = varint (int.unsigned 64 x)
+
+abbrev pub to_int32 : Value → Reading ℤ
+to_int32 = from_varint λ n. int.signed 32 (n % 2 ^ 32)
+
+abbrev pub no_int32 : ℤ
+no_int32 = pos 0
+
+abbrev pub out_int32 : ℤ → Bool
+out_int32 = is_zero
+
+-- `int64`
+
+abbrev pub of_int64 : ℤ → Value
+of_int64 x = varint (int.unsigned 64 x)
+
+abbrev pub to_int64 : Value → Reading ℤ
+to_int64 = from_varint (int.signed 64)
+
+abbrev pub no_int64 : ℤ
+no_int64 = pos 0
+
+abbrev pub out_int64 : ℤ → Bool
+out_int64 = is_zero
+
+-- `uint32`
+
+abbrev pub of_uint32 : ℕ → Value
+of_uint32 x = varint x
+
+abbrev pub to_uint32 : Value → Reading ℕ
+to_uint32 = from_varint λ n. n % 2 ^ 32
+
+abbrev pub no_uint32 : ℕ
+no_uint32 = 0
+
+abbrev pub out_uint32 : ℕ → Bool
+out_uint32 x = eqb x 0
+
+-- `uint64`
+
+abbrev pub of_uint64 : ℕ → Value
+of_uint64 x = varint x
+
+abbrev pub to_uint64 : Value → Reading ℕ
+to_uint64 = from_varint λ n. n
+
+abbrev pub no_uint64 : ℕ
+no_uint64 = 0
+
+abbrev pub out_uint64 : ℕ → Bool
+out_uint64 x = eqb x 0
+
+-- `sint32`
+
+abbrev pub of_sint32 : ℤ → Value
+of_sint32 x = varint (zigzag x)
+
+abbrev pub to_sint32 : Value → Reading ℤ
+to_sint32 = from_varint λ n. unzigzag (n % 2 ^ 32)
+
+abbrev pub no_sint32 : ℤ
+no_sint32 = pos 0
+
+abbrev pub out_sint32 : ℤ → Bool
+out_sint32 = is_zero
+
+-- `sint64`
+
+abbrev pub of_sint64 : ℤ → Value
+of_sint64 x = varint (zigzag x)
+
+abbrev pub to_sint64 : Value → Reading ℤ
+to_sint64 = from_varint unzigzag
+
+abbrev pub no_sint64 : ℤ
+no_sint64 = pos 0
+
+abbrev pub out_sint64 : ℤ → Bool
+out_sint64 = is_zero
+
+-- `bool`
+
+abbrev pub of_bool : Bool → Value
+of_bool x = varint (cond x 1 0)
+
+abbrev pub to_bool : Value → Reading Bool
+to_bool = from_varint λ n. not (eqb n 0)
+
+abbrev pub no_bool : Bool
+no_bool = false
+
+abbrev pub out_bool : Bool → Bool
+out_bool = not
+
+-- `fixed32`
+
+abbrev pub of_fixed32 : ℕ → Value
+of_fixed32 x = fixed32 x
+
+abbrev pub to_fixed32 : Value → Reading ℕ
+to_fixed32 = from_fixed32 λ n. n
+
+abbrev pub no_fixed32 : ℕ
+no_fixed32 = 0
+
+abbrev pub out_fixed32 : ℕ → Bool
+out_fixed32 x = eqb x 0
+
+-- `fixed64`
+
+abbrev pub of_fixed64 : ℕ → Value
+of_fixed64 x = fixed64 x
+
+abbrev pub to_fixed64 : Value → Reading ℕ
+to_fixed64 = from_fixed64 λ n. n
+
+abbrev pub no_fixed64 : ℕ
+no_fixed64 = 0
+
+abbrev pub out_fixed64 : ℕ → Bool
+out_fixed64 x = eqb x 0
+
+-- `sfixed32`
+
+abbrev pub of_sfixed32 : ℤ → Value
+of_sfixed32 x = fixed32 (int.unsigned 32 x)
+
+abbrev pub to_sfixed32 : Value → Reading ℤ
+to_sfixed32 = from_fixed32 (int.signed 32)
+
+abbrev pub no_sfixed32 : ℤ
+no_sfixed32 = pos 0
+
+abbrev pub out_sfixed32 : ℤ → Bool
+out_sfixed32 = is_zero
+
+-- `sfixed64`
+
+abbrev pub of_sfixed64 : ℤ → Value
+of_sfixed64 x = fixed64 (int.unsigned 64 x)
+
+abbrev pub to_sfixed64 : Value → Reading ℤ
+to_sfixed64 = from_fixed64 (int.signed 64)
+
+abbrev pub no_sfixed64 : ℤ
+no_sfixed64 = pos 0
+
+abbrev pub out_sfixed64 : ℤ → Bool
+out_sfixed64 = is_zero
+
+-- `float`
+
+abbrev pub of_float : Float → Value
+of_float x = fixed32 (of_f32 x)
+
+abbrev pub to_float : Value → Reading Float
+to_float = from_fixed32 to_f32
+
+abbrev pub no_float : Float
+no_float = to_f32 0
+
+abbrev pub out_float : Float → Bool
+out_float x = eqb (of_f32 x) 0
+
+-- `double`
+
+abbrev pub of_double : Float → Value
+of_double x = fixed64 (to_bits binary64 x)
+
+abbrev pub to_double : Value → Reading Float
+to_double = from_fixed64 (of_bits binary64)
+
+abbrev pub no_double : Float
+no_double = of_bits binary64 0
+
+abbrev pub out_double : Float → Bool
+out_double x = eqb (to_bits binary64 x) 0
+
+-- `string`
+
+abbrev pub of_string : List ℕ → Value
+of_string x = bytes x
+
+abbrev pub to_string : Value → Reading (List ℕ)
+to_string (bytes its) = cond (is_utf8 its) (item its) refused
+to_string _ = other
+
+abbrev pub no_string : List ℕ
+no_string = []
+
+abbrev pub out_string : List ℕ → Bool
+out_string x = eqb (length x) 0
+
+-- `bytes`
+
+abbrev pub of_bytes : List ℕ → Value
+of_bytes x = bytes x
+
+abbrev pub to_bytes : Value → Reading (List ℕ)
+to_bytes (bytes its) = item its
+to_bytes _ = other
+
+abbrev pub no_bytes : List ℕ
+no_bytes = []
+
+abbrev pub out_bytes : List ℕ → Bool
+out_bytes x = eqb (length x) 0

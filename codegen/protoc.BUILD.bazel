@@ -1,0 +1,4 @@
+exports_files(
+    ["bin/protoc"] + glob(["include/**/*.proto"]),
+    visibility = ["//visibility:public"],
+)

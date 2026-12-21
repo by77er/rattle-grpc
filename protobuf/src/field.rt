@@ -1,0 +1,133 @@
+//! Fields: a tag, which holds the field's number and its wire type, and a value.
+
+ghost { from Rattle.protobuf.specs.Fields use field_in, group_after, same_field, same_group, same_tag, same_value, tag_in, value_in };
+
+use crate::error::DecodeError;
+use crate::{varint, word};
+
+/// A field's value as its wire type gives it.
+#[derive(Clone, Copy)]
+pub enum Value<'a> {
+    Varint(u64),
+    Fixed64(u64),
+    /// Of a string, bytes, a message or a packed run of numbers.
+    Bytes(&'a [u8]),
+    /// A group, which proto3 doesn't have. Only its bytes in `Field::raw` are kept.
+    Group,
+    Fixed32(u32),
+}
+
+/// One field of a message.
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    pub number: u32,
+    pub value: Value<'a>,
+    /// All of its bytes, with the tag.
+    pub raw: &'a [u8],
+}
+
+#[derive(Clone, Copy)]
+struct Tag {
+    number: u32,
+    kind: u32,
+}
+
+pub(crate) const VARINT: u32 = 0;
+pub(crate) const FIXED64: u32 = 1;
+pub(crate) const BYTES: u32 = 2;
+const GROUP: u32 = 3;
+const GROUP_END: u32 = 4;
+pub(crate) const FIXED32: u32 = 5;
+
+fn read_tag<'a>(bytes: &'a [u8]) -> Result<(Tag, &'a [u8]), DecodeError>
+    ensures { same_tag result (tag_in bytes.now) }
+{
+    let (tag, rest) = match varint::read(bytes) {
+        Some(found) => found,
+        None => return Err(DecodeError::Truncated),
+    };
+    let kind = tag % 8;
+    if tag < 8 || tag >= 4_294_967_296 || kind > 5 {
+        return Err(DecodeError::BadTag);
+    }
+    Ok((Tag { number: (tag / 8) as u32, kind: kind as u32 }, rest))
+}
+
+/// The value after a tag of wire type `kind`, if that isn't a group's.
+pub(crate) fn read_value<'a>(kind: u32, bytes: &'a [u8]) -> Result<(Value<'a>, &'a [u8]), DecodeError>
+    ensures { same_value result (value_in kind bytes.now) }
+{
+    if kind == VARINT {
+        return match varint::read(bytes) {
+            Some((number, rest)) => Ok((Value::Varint(number), rest)),
+            None => Err(DecodeError::Truncated),
+        };
+    }
+    if kind == FIXED64 {
+        if bytes.len() < 8 {
+            return Err(DecodeError::Truncated);
+        }
+        return Ok((Value::Fixed64(word::read64(bytes)), &bytes[8..]));
+    }
+    if kind == BYTES {
+        return match varint::read(bytes) {
+            Some((size, rest)) => {
+                if size > rest.len() as u64 {
+                    return Err(DecodeError::Truncated);
+                }
+                Ok((Value::Bytes(&rest[..size as usize]), &rest[size as usize..]))
+            }
+            None => Err(DecodeError::Truncated),
+        };
+    }
+    if kind == FIXED32 {
+        if bytes.len() < 4 {
+            return Err(DecodeError::Truncated);
+        }
+        return Ok((Value::Fixed32(word::read32(bytes)), &bytes[4..]));
+    }
+    Err(DecodeError::BadGroup)
+}
+
+/// The bytes after the end of the group `number`, of which `bytes` has all but the first tag.
+/// Up to `depth` groups may be open inside it at once.
+fn skip_group<'a>(number: u32, depth: u32, bytes: &'a [u8]) -> Result<&'a [u8], DecodeError>
+    ensures { same_group result (group_after (length bytes.now) depth number bytes.now) }
+{
+    let mut left = bytes;
+    while left.len() > 0 {
+        let (tag, rest) = read_tag(left)?;
+        if tag.kind == GROUP_END {
+            if tag.number == number {
+                return Ok(rest);
+            }
+            return Err(DecodeError::BadGroup);
+        }
+        if tag.kind == GROUP {
+            if depth == 0 {
+                return Err(DecodeError::TooDeep);
+            }
+            left = skip_group(tag.number, depth - 1, rest)?;
+        } else {
+            let (_, after) = read_value(tag.kind, rest)?;
+            left = after;
+        }
+    }
+    Err(DecodeError::Truncated)
+}
+
+/// The first field, and the bytes after it. Groups may nest up to `depth` levels.
+pub fn read<'a>(depth: u32, bytes: &'a [u8]) -> Result<(Field<'a>, &'a [u8]), DecodeError>
+    ensures { same_field result (field_in depth bytes.now) }
+{
+    let (tag, rest) = read_tag(bytes)?;
+    if tag.kind == GROUP {
+        if depth == 0 {
+            return Err(DecodeError::TooDeep);
+        }
+        let after = skip_group(tag.number, depth - 1, rest)?;
+        return Ok((Field { number: tag.number, value: Value::Group, raw: &bytes[..bytes.len() - after.len()] }, after));
+    }
+    let (value, after) = read_value(tag.kind, rest)?;
+    Ok((Field { number: tag.number, value, raw: &bytes[..bytes.len() - after.len()] }, after))
+}

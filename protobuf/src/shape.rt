@@ -1,0 +1,196 @@
+//! The shapes that fields take: one item, perhaps one, many, and many numbers packed into one value.
+//! For each, `put_` writes a field, `size_` says how many bytes that takes, and `read_` takes in a value.
+
+ghost { from Rattle.protobuf.specs.Fields use capped, record_of, records, tag_of, value_seen };
+ghost { from Rattle.protobuf.specs.Readings use same_slot };
+ghost { use Rattle.protobuf.specs.Shapes as shapes };
+
+use std::vec::Vec;
+
+use crate::codec::Codec;
+use crate::error::DecodeError;
+use crate::field::{read_value, Value, BYTES};
+use crate::varint;
+
+fn put_tag(number: u32, kind: u32, out: &mut Vec<u8>)
+    requires number { number < 2 ^ 29 }
+    requires kind { kind < 8 }
+    ensures { out.new ≡ out.old ++ tag_of number kind }
+{
+    varint::put(out, number as u64 * 8 + kind as u64)
+}
+
+fn size_tag(number: u32, kind: u32) -> u64
+    requires number { number < 2 ^ 29 }
+    requires kind { kind < 8 }
+    ensures { result ≡ length (tag_of number kind) }
+{
+    varint::size(number as u64 * 8 + kind as u64)
+}
+
+/// A field that is written whatever it holds, as in a `oneof`.
+pub fn put_one<T: Drop, C: Codec<T>>(number: u32, item: &T, out: &mut Vec<u8>)
+    requires { number < 2 ^ 29 }
+    ensures { out.new ≡ out.old ++ records (shapes.one C-Codec.value_of number item.now) }
+{
+    put_tag(number, C::kind(), out);
+    C::put(item, out)
+}
+
+pub fn size_one<T: Drop, C: Codec<T>>(number: u32, item: &T) -> u64
+    requires { number < 2 ^ 29 }
+    ensures { result ≡ capped (length (records (shapes.one C-Codec.value_of number item.now))) }
+{
+    size_tag(number, C::kind()).saturating_add(C::size(item))
+}
+
+/// A field that isn't written if it holds its type's default.
+pub fn put_single<T: Drop, C: Codec<T>>(number: u32, item: &T, out: &mut Vec<u8>)
+    requires { number < 2 ^ 29 }
+    ensures { out.new ≡ out.old ++ records (shapes.single C-Codec.value_of C-Codec.left_out number item.now) }
+{
+    if !C::is_blank(item) {
+        put_one::<T, C>(number, item, out)
+    }
+}
+
+pub fn size_single<T: Drop, C: Codec<T>>(number: u32, item: &T) -> u64
+    requires { number < 2 ^ 29 }
+    ensures { result ≡ capped (length (records (shapes.single C-Codec.value_of C-Codec.left_out number item.now))) }
+{
+    if C::is_blank(item) { 0 } else { size_one::<T, C>(number, item) }
+}
+
+/// An `optional` field, or a message.
+pub fn put_maybe<T: Drop, C: Codec<T>>(number: u32, item: &Option<T>, out: &mut Vec<u8>)
+    requires { number < 2 ^ 29 }
+    ensures { out.new ≡ out.old ++ records (shapes.maybe C-Codec.value_of number item.now) }
+{
+    if let Some(item) = item {
+        put_one::<T, C>(number, item, out)
+    }
+}
+
+pub fn size_maybe<T: Drop, C: Codec<T>>(number: u32, item: &Option<T>) -> u64
+    requires { number < 2 ^ 29 }
+    ensures { result ≡ capped (length (records (shapes.maybe C-Codec.value_of number item.now))) }
+{
+    match item {
+        Some(item) => size_one::<T, C>(number, item),
+        None => 0,
+    }
+}
+
+pub fn read_maybe<T: Drop, C: Codec<T>>(slot: &mut Option<T>, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError>
+    ensures {
+        same_slot result slot.new slot.old
+          (shapes.read_maybe C-Codec.blank_item (C-Codec.read_from depth) slot.old (value_seen value.now))
+    }
+{
+    match slot {
+        Some(item) => C::read(item, value, depth),
+        None => {
+            let mut item = C::blank();
+            let found = C::read(&mut item, value, depth)?;
+            if found {
+                *slot = Some(item);
+            }
+            Ok(found)
+        }
+    }
+}
+
+/// A `repeated` field with one value for each item. A map is one too, whose items are pairs.
+pub fn put_list<T: Drop, C: Codec<T>>(number: u32, items: &Vec<T>, out: &mut Vec<u8>)
+    requires { number < 2 ^ 29 }
+    ensures { out.new ≡ out.old ++ records (shapes.list C-Codec.value_of number items.now) }
+{
+    for item in items {
+        put_one::<T, C>(number, item, out);
+    }
+}
+
+pub fn size_list<T: Drop, C: Codec<T>>(number: u32, items: &Vec<T>) -> u64
+    requires { number < 2 ^ 29 }
+    ensures { result ≡ capped (length (records (shapes.list C-Codec.value_of number items.now))) }
+{
+    let mut size = 0u64;
+    for item in items {
+        size = size.saturating_add(size_one::<T, C>(number, item));
+    }
+    size
+}
+
+pub fn read_list<T: Drop, C: Codec<T>>(slot: &mut Vec<T>, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError>
+    ensures {
+        same_slot result slot.new slot.old
+          (shapes.read_list C-Codec.blank_item (C-Codec.read_from depth) slot.old (value_seen value.now))
+    }
+{
+    let mut item = C::blank();
+    let found = C::read(&mut item, value, depth)?;
+    if found {
+        slot.push(item);
+    }
+    Ok(found)
+}
+
+fn size_run<T: Drop, C: Codec<T>>(items: &Vec<T>) -> u64
+    ensures { result ≡ capped (length (shapes.run C-Codec.value_of items.now)) }
+{
+    let mut size = 0u64;
+    for item in items {
+        size = size.saturating_add(C::size(item));
+    }
+    size
+}
+
+/// A `repeated` field of numbers, all in one value.
+pub fn put_packed<T: Drop, C: Codec<T>>(number: u32, items: &Vec<T>, out: &mut Vec<u8>)
+    requires { number < 2 ^ 29 }
+    ensures { out.new ≡ out.old ++ records (shapes.packed C-Codec.value_of number items.now) }
+{
+    if items.len() > 0 {
+        put_tag(number, BYTES, out);
+        varint::put(out, size_run::<T, C>(items));
+        for item in items {
+            C::put(item, out);
+        }
+    }
+}
+
+pub fn size_packed<T: Drop, C: Codec<T>>(number: u32, items: &Vec<T>) -> u64
+    requires { number < 2 ^ 29 }
+    ensures { result ≡ capped (length (records (shapes.packed C-Codec.value_of number items.now))) }
+{
+    if items.len() == 0 {
+        0
+    } else {
+        let size = size_run::<T, C>(items);
+        size_tag(number, BYTES).saturating_add(varint::size(size)).saturating_add(size)
+    }
+}
+
+/// Takes in numbers that are packed, and ones that aren't, as the specification asks.
+pub fn read_packed<T: Drop, C: Codec<T>>(slot: &mut Vec<T>, value: &Value<'_>, depth: u32) -> Result<bool, DecodeError>
+    ensures {
+        same_slot result slot.new slot.old
+          (shapes.read_packed C-Codec.its_kind C-Codec.blank_item (C-Codec.read_from depth) slot.old (value_seen value.now))
+    }
+{
+    let bytes = match value {
+        Value::Bytes(bytes) => *bytes,
+        _ => return read_list::<T, C>(slot, value, depth),
+    };
+    let mut left = bytes;
+    while left.len() > 0 {
+        let (value, rest) = read_value(C::kind(), left)?;
+        let mut item = C::blank();
+        if !C::read(&mut item, &value, depth)? {
+            return Err(DecodeError::WrongType);
+        }
+        slot.push(item);
+        left = rest;
+    }
+    Ok(true)
+}

@@ -1,0 +1,49 @@
+//! Varints: seven bits in each byte, the lowest first, and the highest bit says that more follow.
+
+ghost { from Rattle.protobuf.specs.Varints use same_rest, varint_in, varint_of };
+
+use std::vec::Vec;
+
+pub const MOST_BYTES: u32 = 10;
+
+fn read_within<'a>(bytes: &'a [u8], left: u32) -> Option<(u64, &'a [u8])>
+    requires { left ≤ 10 }
+    ensures { same_rest result (varint_in left bytes.now) }
+{
+    if left == 0 || bytes.len() == 0 {
+        None
+    } else if bytes[0] < 128 {
+        // The tenth byte has room for one bit, and any other is dropped.
+        Some((if left == 1 { bytes[0] as u64 % 2 } else { bytes[0] as u64 }, &bytes[1..]))
+    } else {
+        match read_within(&bytes[1..], left - 1) {
+            Some((more, rest)) => Some((bytes[0] as u64 % 128 + more * 128, rest)),
+            None => None,
+        }
+    }
+}
+
+/// A varint, and the bytes after it. It has at most ten bytes, and bits past the 64th are dropped.
+pub fn read<'a>(bytes: &'a [u8]) -> Option<(u64, &'a [u8])>
+    ensures { same_rest result (varint_in 10 bytes.now) }
+{
+    read_within(bytes, MOST_BYTES)
+}
+
+pub fn put(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ out.old ++ varint_of value }
+{
+    let mut value = value;
+    while value >= 128 {
+        out.push((value % 128 + 128) as u8);
+        value /= 128;
+    }
+    out.push(value as u8);
+}
+
+/// How many bytes it takes.
+pub fn size(value: u64) -> u64
+    ensures { result ≡ length (varint_of value) }
+{
+    if value < 128 { 1 } else { 1 + size(value / 128) }
+}

@@ -1,0 +1,162 @@
+-- Fields: a tag, which holds the field's number and its wire type, and a value.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Varints use varint_in, varint_of
+from Rattle.protobuf.specs.Words use little, word_of
+from Rattle.protobuf.types use field-Field, field-Tag, field-Value
+use Rattle.protobuf.types as types
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, min, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub data Value : Type 0 where
+  varint : ℕ → Value
+  fixed64 : ℕ → Value
+  bytes : List ℕ → Value
+  group : Value
+  fixed32 : ℕ → Value
+
+pub record Field : Type 0 where
+  pub number : ℕ
+  pub value : Value
+  pub raw : List ℕ
+
+-- The number, the wire type, and the bytes after the tag.
+abbrev pub tag_after : Option (ℕ × List ℕ) → Option (ℕ × ℕ × List ℕ)
+tag_after None = None
+tag_after (Some (tag, rest)) =
+    cond (leb 8 tag && ltb tag 4294967296 && leb (tag % 8) 5) (Some (tag / 8, tag % 8, rest)) None
+
+unfoldable pub tag_in : List ℕ → Option (ℕ × ℕ × List ℕ)
+tag_in from = tag_after (varint_in 10 from)
+
+abbrev pub number_after : Option (ℕ × List ℕ) → Option (Value × List ℕ)
+number_after None = None
+number_after (Some (number, rest)) = Some (varint number, rest)
+
+abbrev pub bytes_after : Option (ℕ × List ℕ) → Option (Value × List ℕ)
+bytes_after None = None
+bytes_after (Some (size, rest)) = cond (leb size (length rest)) (Some (bytes (take size rest), drop size rest)) None
+
+-- The value after a tag of this wire type, if that isn't a group's.
+unfoldable pub value_in : (kind : ℕ) → List ℕ → Option (Value × List ℕ)
+value_in kind from =
+    cond (eqb kind 0) (number_after (varint_in 10 from))
+      (cond (eqb kind 1) (cond (leb 8 (length from)) (Some (fixed64 (word_of 8 from), drop 8 from)) None)
+        (cond (eqb kind 2) (bytes_after (varint_in 10 from))
+          (cond (eqb kind 5) (cond (leb 4 (length from)) (Some (fixed32 (word_of 4 from), drop 4 from)) None)
+            None)))
+
+-- What to do after a tag in a group. `next` skips from there on: it takes a depth, a group's number and the bytes.
+abbrev pub Skip : Type 0
+Skip = (depth number : ℕ) → List ℕ → Option (List ℕ)
+
+abbrev pub group_onward : Skip → (depth number : ℕ) → Option (List ℕ) → Option (List ℕ)
+group_onward _ _ _ None = None
+group_onward next depth number (Some rest) = next depth number rest
+
+abbrev pub group_past : Skip → (depth number : ℕ) → Option (Value × List ℕ) → Option (List ℕ)
+group_past _ _ _ None = None
+group_past next depth number (Some (_, rest)) = next depth number rest
+
+abbrev pub group_step : Skip → (depth number : ℕ) → Option (ℕ × ℕ × List ℕ) → Option (List ℕ)
+group_step _ _ _ None = None
+group_step next depth number (Some (its_number, kind, rest)) =
+    cond (eqb kind 4) (cond (eqb its_number number) (Some rest) None)
+      (cond (eqb kind 3) (cond (eqb depth 0) None (group_onward next depth number (next (depth - 1) its_number rest)))
+        (group_past next depth number (value_in kind rest)))
+
+-- The bytes after the end of the group `number`, whose first tag has been read.
+-- `fuel` is there for the recursion to end, and the bytes' `length` is enough.
+-- Up to `depth` groups may be open inside it at once.
+unfoldable pub group_after : (fuel : ℕ) → Skip
+group_after zero _ _ _ = None
+group_after (suc fuel) depth number from = group_step (group_after fuel) depth number (tag_in from)
+
+-- A field and the bytes after it, where `all` begins with its tag.
+abbrev pub with_raw : (all : List ℕ) (number : ℕ) → Option (Value × List ℕ) → Option (Field × List ℕ)
+with_raw _ _ None = None
+with_raw all number (Some (value, rest)) =
+    Some (record { number = number; value = value; raw = take (length all - length rest) all }, rest)
+
+abbrev pub as_group : Option (List ℕ) → Option (Value × List ℕ)
+as_group None = None
+as_group (Some rest) = Some (group, rest)
+
+abbrev pub field_step : (depth : ℕ) (all : List ℕ) → Option (ℕ × ℕ × List ℕ) → Option (Field × List ℕ)
+field_step _ _ None = None
+field_step depth all (Some (number, kind, rest)) =
+    with_raw all number
+      (cond (eqb kind 3) (cond (eqb depth 0) None (as_group (group_after (length rest) (depth - 1) number rest)))
+        (value_in kind rest))
+
+-- The first field, and the bytes after it. Groups may nest up to `depth` levels.
+unfoldable pub field_in : (depth : ℕ) → List ℕ → Option (Field × List ℕ)
+field_in depth from = field_step depth from (tag_in from)
+
+-- How values are written.
+
+-- A size as the code has it. No size in memory is that large, but a sum of them might be.
+abbrev pub capped : ℕ → ℕ
+capped n = min n 18446744073709551615
+
+abbrev pub kind_of : Value → ℕ
+kind_of (varint _) = 0
+kind_of (fixed64 _) = 1
+kind_of (bytes _) = 2
+kind_of group = 3
+kind_of (fixed32 _) = 5
+
+-- A value without its tag.
+abbrev pub payload : Value → List ℕ
+payload (varint n) = varint_of n
+payload (fixed64 n) = little 8 n
+payload (bytes its) = varint_of (length its) ++ its
+payload group = []
+payload (fixed32 n) = little 4 n
+
+abbrev pub tag_of : (number kind : ℕ) → List ℕ
+tag_of number kind = varint_of (number * 8 + kind)
+
+abbrev pub record_of : (number : ℕ) → Value → List ℕ
+record_of number value = tag_of number (kind_of value) ++ payload value
+
+-- What a message writes: for each of its fields, a number and a value.
+abbrev pub Item : Type 0
+Item = ℕ × Value
+
+abbrev pub records : List Item → List ℕ
+records [] = []
+records ((number, value) ∷ rest) = record_of number value ++ records rest
+
+-- What the code's values stand for.
+
+abbrev pub value_seen : field-Value → Value
+value_seen (types.Varint n) = varint n
+value_seen (types.Fixed64 n) = fixed64 n
+value_seen (types.Bytes its) = bytes its.now
+value_seen types.Group = group
+value_seen (types.Fixed32 n) = fixed32 n
+
+abbrev pub field_seen : field-Field → Field
+field_seen it = record { number = it.number; value = value_seen it.value; raw = it.raw.now }
+
+-- That code found what a spec did, or refused where it did.
+
+abbrev pub same_tag : {E : Type 0} → Result (field-Tag × RefValue (List ℕ)) E → Option (ℕ × ℕ × List ℕ) → Type 0
+same_tag (Ok (tag, rest)) its = its ≡ Some (tag.number, tag.kind, rest.now)
+same_tag (Err _) its = its ≡ None
+
+abbrev pub same_value : {E : Type 0} → Result (field-Value × RefValue (List ℕ)) E → Option (Value × List ℕ) → Type 0
+same_value (Ok (value, rest)) its = its ≡ Some (value_seen value, rest.now)
+same_value (Err _) its = its ≡ None
+
+abbrev pub same_group : {E : Type 0} → Result (RefValue (List ℕ)) E → Option (List ℕ) → Type 0
+same_group (Ok rest) its = its ≡ Some rest.now
+same_group (Err _) its = its ≡ None
+
+abbrev pub same_field : {E : Type 0} → Result (field-Field × RefValue (List ℕ)) E → Option (Field × List ℕ) → Type 0
+same_field (Ok (field, rest)) its = its ≡ Some (field_seen field, rest.now)
+same_field (Err _) its = its ≡ None

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true, ◌≡◌
+
+-- What a value is for a field: of another wire type, refused, or an item.
+pub data Reading (A : Type 0) : Type 0 where
+  other : Reading A
+  refused : Reading A
+  item : A → Reading A
+
+-- What code did to a slot. `Ok false` is for another wire type.
+abbrev pub same_slot : {A E : Type 0} → Result Bool E → (new old : A) → Reading A → Type 0
+same_slot (Ok true) new _ its = its ≡ item new
+same_slot (Ok false) new old its = (its ≡ other) × (new ≡ old)
+same_slot (Err _) _ _ its = its ≡ refused
+
+abbrev pub mapped : {A B : Type 0} → (A → B) → Reading A → Reading B
+mapped _ other = other
+mapped _ refused = refused
+mapped f (item it) = item (f it)
+
+-- A message after a field: `kept` keeps one that it doesn't know, and `with` gives it a new item.
+abbrev pub settled : {A M : Type 0} → (kept : M) → (with : A → M) → Reading A → Option M
+settled kept _ other = Some kept
+settled _ _ refused = None
+settled _ with (item it) = Some (with it)

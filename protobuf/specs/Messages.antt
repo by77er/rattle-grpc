@@ -1,0 +1,42 @@
+-- A message after its fields, one by one.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Field, Value, bytes, field_in, fixed32, fixed64, group, varint
+from Rattle.protobuf.specs.Readings use Reading, item, other, refused
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ℕ, ◌≡◌
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List
+
+abbrev pub same_state : {M O E : Type 0} → Result O E → (new : M) → Option M → Type 0
+same_state (Ok _) new its = its ≡ Some new
+same_state (Err _) _ its = its ≡ None
+
+mod _ {M : Type 0} where
+  abbrev pub merged_next : (M → Option M) → Option M → Option M
+  merged_next _ None = None
+  merged_next next (Some message) = next message
+
+  abbrev pub merged_on : (M → Field → Option M) → (M → List ℕ → Option M) → M → Option (Field × List ℕ) → Option M
+  merged_on _ _ _ None = None
+  merged_on step next message (Some (field, rest)) = merged_next (λ it. next it rest) (step message field)
+
+  -- The message after all fields of the bytes. `step` takes in one, whose groups may nest up to `depth` levels.
+  -- `fuel` is there for the recursion to end, and the bytes' `length` is enough.
+  unfoldable pub merged : (M → Field → Option M) → (depth fuel : ℕ) → M → List ℕ → Option M
+  merged _ _ zero message from = cond (eqb (length from) 0) (Some message) None
+  merged step depth (suc fuel) message from =
+      cond (eqb (length from) 0) (Some message) (merged_on step (merged step depth fuel) message (field_in depth from))
+
+  abbrev pub as_reading : Option M → Reading M
+  as_reading None = refused
+  as_reading (Some message) = item message
+
+  -- What a value makes of a message that is a field of another.
+  abbrev pub nested : (ℕ → M → Field → Option M) → (depth : ℕ) → M → Value → Reading M
+  nested _ zero _ (bytes _) = refused
+  nested step (suc depth) message (bytes its) = as_reading (merged (step depth) depth (length its) message its)
+  nested _ _ _ (varint _) = other
+  nested _ _ _ (fixed32 _) = other
+  nested _ _ _ (fixed64 _) = other
+  nested _ _ _ group = other

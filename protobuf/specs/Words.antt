@@ -1,0 +1,13 @@
+-- Words of a fixed size, with the lowest byte first.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from native.List use drop, get_or
+from std.List use List, [], ◌∷◌
+
+unfoldable pub little : (size word : ℕ) → List ℕ
+little zero _ = []
+little (suc size) word = word % 256 ∷ little size (word / 256)
+
+unfoldable pub word_of : (size : ℕ) → List ℕ → ℕ
+word_of zero _ = 0
+word_of (suc size) bytes = get_or bytes 0 0 + word_of size (drop 1 bytes) * 256

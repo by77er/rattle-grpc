@@ -1,0 +1,632 @@
+//! The types of proto3 that aren't messages. Each is a marker, such as `SInt32`, that says how an `i32` is written.
+//! An enum's numbers are `Int32`.
+
+ghost { use Rattle.protobuf.specs.Scalars as scalars };
+
+use std::string::String;
+use std::vec::Vec;
+
+use crate::codec::Codec;
+use crate::error::DecodeError;
+use crate::field::{Value, BYTES, FIXED32, FIXED64, VARINT};
+use crate::{varint, word, zigzag};
+
+/// `int32`.
+pub struct Int32;
+
+impl Codec<i32> for Int32 {
+    ghost value_of = { scalars.of_int32 };
+    ghost read_from = { λ _ _. scalars.to_int32 };
+    ghost blank_item = { scalars.no_int32 };
+    ghost left_out = { scalars.out_int32 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> i32 {
+        0
+    }
+
+    fn is_blank(item: &i32) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &i32) -> u64 {
+        varint::size(*item as i64 as u64)
+    }
+
+    fn put(item: &i32, out: &mut Vec<u8>) {
+        varint::put(out, *item as i64 as u64)
+    }
+
+    fn read(slot: &mut i32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = (*number % 4_294_967_296) as u32 as i32;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `int64`.
+pub struct Int64;
+
+impl Codec<i64> for Int64 {
+    ghost value_of = { scalars.of_int64 };
+    ghost read_from = { λ _ _. scalars.to_int64 };
+    ghost blank_item = { scalars.no_int64 };
+    ghost left_out = { scalars.out_int64 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> i64 {
+        0
+    }
+
+    fn is_blank(item: &i64) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &i64) -> u64 {
+        varint::size(item.cast_unsigned())
+    }
+
+    fn put(item: &i64, out: &mut Vec<u8>) {
+        varint::put(out, item.cast_unsigned())
+    }
+
+    fn read(slot: &mut i64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = number.cast_signed();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `uint32`.
+pub struct UInt32;
+
+impl Codec<u32> for UInt32 {
+    ghost value_of = { scalars.of_uint32 };
+    ghost read_from = { λ _ _. scalars.to_uint32 };
+    ghost blank_item = { scalars.no_uint32 };
+    ghost left_out = { scalars.out_uint32 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> u32 {
+        0
+    }
+
+    fn is_blank(item: &u32) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &u32) -> u64 {
+        varint::size(*item as u64)
+    }
+
+    fn put(item: &u32, out: &mut Vec<u8>) {
+        varint::put(out, *item as u64)
+    }
+
+    fn read(slot: &mut u32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = (*number % 4_294_967_296) as u32;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `uint64`.
+pub struct UInt64;
+
+impl Codec<u64> for UInt64 {
+    ghost value_of = { scalars.of_uint64 };
+    ghost read_from = { λ _ _. scalars.to_uint64 };
+    ghost blank_item = { scalars.no_uint64 };
+    ghost left_out = { scalars.out_uint64 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> u64 {
+        0
+    }
+
+    fn is_blank(item: &u64) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &u64) -> u64 {
+        varint::size(*item)
+    }
+
+    fn put(item: &u64, out: &mut Vec<u8>) {
+        varint::put(out, *item)
+    }
+
+    fn read(slot: &mut u64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = *number;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `sint32`.
+pub struct SInt32;
+
+impl Codec<i32> for SInt32 {
+    ghost value_of = { scalars.of_sint32 };
+    ghost read_from = { λ _ _. scalars.to_sint32 };
+    ghost blank_item = { scalars.no_sint32 };
+    ghost left_out = { scalars.out_sint32 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> i32 {
+        0
+    }
+
+    fn is_blank(item: &i32) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &i32) -> u64 {
+        varint::size(zigzag::encode(*item as i64))
+    }
+
+    fn put(item: &i32, out: &mut Vec<u8>) {
+        varint::put(out, zigzag::encode(*item as i64))
+    }
+
+    fn read(slot: &mut i32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = zigzag::decode(*number % 4_294_967_296) as i32;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `sint64`.
+pub struct SInt64;
+
+impl Codec<i64> for SInt64 {
+    ghost value_of = { scalars.of_sint64 };
+    ghost read_from = { λ _ _. scalars.to_sint64 };
+    ghost blank_item = { scalars.no_sint64 };
+    ghost left_out = { scalars.out_sint64 };
+    ghost its_kind = { 0 };
+
+    fn blank() -> i64 {
+        0
+    }
+
+    fn is_blank(item: &i64) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &i64) -> u64 {
+        varint::size(zigzag::encode(*item))
+    }
+
+    fn put(item: &i64, out: &mut Vec<u8>) {
+        varint::put(out, zigzag::encode(*item))
+    }
+
+    fn read(slot: &mut i64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = zigzag::decode(*number);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `bool`.
+pub struct Boolean;
+
+impl Codec<bool> for Boolean {
+    ghost value_of = { scalars.of_bool };
+    ghost read_from = { λ _ _. scalars.to_bool };
+    ghost blank_item = { scalars.no_bool };
+    ghost left_out = { scalars.out_bool };
+    ghost its_kind = { 0 };
+
+    fn blank() -> bool {
+        false
+    }
+
+    fn is_blank(item: &bool) -> bool {
+        !*item
+    }
+
+    fn kind() -> u32 {
+        VARINT
+    }
+
+    fn size(item: &bool) -> u64 {
+        varint::size(if *item { 1 } else { 0 })
+    }
+
+    fn put(item: &bool, out: &mut Vec<u8>) {
+        varint::put(out, if *item { 1 } else { 0 })
+    }
+
+    fn read(slot: &mut bool, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Varint(number) => {
+                *slot = *number != 0;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `fixed32`.
+pub struct Fixed32;
+
+impl Codec<u32> for Fixed32 {
+    ghost value_of = { scalars.of_fixed32 };
+    ghost read_from = { λ _ _. scalars.to_fixed32 };
+    ghost blank_item = { scalars.no_fixed32 };
+    ghost left_out = { scalars.out_fixed32 };
+    ghost its_kind = { 5 };
+
+    fn blank() -> u32 {
+        0
+    }
+
+    fn is_blank(item: &u32) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED32
+    }
+
+    fn size(_item: &u32) -> u64 {
+        4
+    }
+
+    fn put(item: &u32, out: &mut Vec<u8>) {
+        word::put32(out, *item)
+    }
+
+    fn read(slot: &mut u32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed32(number) => {
+                *slot = *number;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `fixed64`.
+pub struct Fixed64;
+
+impl Codec<u64> for Fixed64 {
+    ghost value_of = { scalars.of_fixed64 };
+    ghost read_from = { λ _ _. scalars.to_fixed64 };
+    ghost blank_item = { scalars.no_fixed64 };
+    ghost left_out = { scalars.out_fixed64 };
+    ghost its_kind = { 1 };
+
+    fn blank() -> u64 {
+        0
+    }
+
+    fn is_blank(item: &u64) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED64
+    }
+
+    fn size(_item: &u64) -> u64 {
+        8
+    }
+
+    fn put(item: &u64, out: &mut Vec<u8>) {
+        word::put64(out, *item)
+    }
+
+    fn read(slot: &mut u64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed64(number) => {
+                *slot = *number;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `sfixed32`.
+pub struct SFixed32;
+
+impl Codec<i32> for SFixed32 {
+    ghost value_of = { scalars.of_sfixed32 };
+    ghost read_from = { λ _ _. scalars.to_sfixed32 };
+    ghost blank_item = { scalars.no_sfixed32 };
+    ghost left_out = { scalars.out_sfixed32 };
+    ghost its_kind = { 5 };
+
+    fn blank() -> i32 {
+        0
+    }
+
+    fn is_blank(item: &i32) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED32
+    }
+
+    fn size(_item: &i32) -> u64 {
+        4
+    }
+
+    fn put(item: &i32, out: &mut Vec<u8>) {
+        word::put32(out, item.cast_unsigned())
+    }
+
+    fn read(slot: &mut i32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed32(number) => {
+                *slot = number.cast_signed();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `sfixed64`.
+pub struct SFixed64;
+
+impl Codec<i64> for SFixed64 {
+    ghost value_of = { scalars.of_sfixed64 };
+    ghost read_from = { λ _ _. scalars.to_sfixed64 };
+    ghost blank_item = { scalars.no_sfixed64 };
+    ghost left_out = { scalars.out_sfixed64 };
+    ghost its_kind = { 1 };
+
+    fn blank() -> i64 {
+        0
+    }
+
+    fn is_blank(item: &i64) -> bool {
+        *item == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED64
+    }
+
+    fn size(_item: &i64) -> u64 {
+        8
+    }
+
+    fn put(item: &i64, out: &mut Vec<u8>) {
+        word::put64(out, item.cast_unsigned())
+    }
+
+    fn read(slot: &mut i64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed64(number) => {
+                *slot = number.cast_signed();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `float`.
+pub struct Float;
+
+impl Codec<f32> for Float {
+    ghost value_of = { scalars.of_float };
+    ghost read_from = { λ _ _. scalars.to_float };
+    ghost blank_item = { scalars.no_float };
+    ghost left_out = { scalars.out_float };
+    ghost its_kind = { 5 };
+
+    fn blank() -> f32 {
+        0.0
+    }
+
+    fn is_blank(item: &f32) -> bool {
+        item.to_bits() == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED32
+    }
+
+    fn size(_item: &f32) -> u64 {
+        4
+    }
+
+    fn put(item: &f32, out: &mut Vec<u8>) {
+        word::put32(out, item.to_bits())
+    }
+
+    fn read(slot: &mut f32, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed32(number) => {
+                *slot = f32::from_bits(*number);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `double`.
+pub struct Double;
+
+impl Codec<f64> for Double {
+    ghost value_of = { scalars.of_double };
+    ghost read_from = { λ _ _. scalars.to_double };
+    ghost blank_item = { scalars.no_double };
+    ghost left_out = { scalars.out_double };
+    ghost its_kind = { 1 };
+
+    fn blank() -> f64 {
+        0.0
+    }
+
+    fn is_blank(item: &f64) -> bool {
+        item.to_bits() == 0
+    }
+
+    fn kind() -> u32 {
+        FIXED64
+    }
+
+    fn size(_item: &f64) -> u64 {
+        8
+    }
+
+    fn put(item: &f64, out: &mut Vec<u8>) {
+        word::put64(out, item.to_bits())
+    }
+
+    fn read(slot: &mut f64, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Fixed64(number) => {
+                *slot = f64::from_bits(*number);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `string`.
+pub struct Text;
+
+impl Codec<String> for Text {
+    ghost value_of = { scalars.of_string };
+    ghost read_from = { λ _ _. scalars.to_string };
+    ghost blank_item = { [] };
+    ghost left_out = { scalars.out_string };
+    ghost its_kind = { 2 };
+
+    fn blank() -> String {
+        String::new()
+    }
+
+    fn is_blank(item: &String) -> bool {
+        item.len() == 0
+    }
+
+    fn kind() -> u32 {
+        BYTES
+    }
+
+    fn size(item: &String) -> u64 {
+        varint::size(item.len() as u64) + item.len() as u64
+    }
+
+    fn put(item: &String, out: &mut Vec<u8>) {
+        varint::put(out, item.len() as u64);
+        out.extend_from_slice(item.as_bytes());
+    }
+
+    fn read(slot: &mut String, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Bytes(bytes) => match String::from_utf8(bytes.to_vec()) {
+                Ok(text) => {
+                    *slot = text;
+                    Ok(true)
+                }
+                Err(_) => Err(DecodeError::NotUtf8),
+            },
+            _ => Ok(false),
+        }
+    }
+}
+
+/// `bytes`.
+pub struct Bytes;
+
+impl Codec<Vec<u8>> for Bytes {
+    ghost value_of = { scalars.of_bytes };
+    ghost read_from = { λ _ _. scalars.to_bytes };
+    ghost blank_item = { [] };
+    ghost left_out = { scalars.out_bytes };
+    ghost its_kind = { 2 };
+
+    fn blank() -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn is_blank(item: &Vec<u8>) -> bool {
+        item.len() == 0
+    }
+
+    fn kind() -> u32 {
+        BYTES
+    }
+
+    fn size(item: &Vec<u8>) -> u64 {
+        varint::size(item.len() as u64) + item.len() as u64
+    }
+
+    fn put(item: &Vec<u8>, out: &mut Vec<u8>) {
+        varint::put(out, item.len() as u64);
+        out.extend_from_slice(item);
+    }
+
+    fn read(slot: &mut Vec<u8>, value: &Value<'_>, _depth: u32) -> Result<bool, DecodeError> {
+        match value {
+            Value::Bytes(bytes) => {
+                *slot = bytes.to_vec();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}

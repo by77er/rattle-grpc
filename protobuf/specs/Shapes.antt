@@ -1,0 +1,63 @@
+-- The shapes that fields take: one item, perhaps one, many, and many numbers packed into one value.
+-- `value_of`, `blank` and the like are those of the items' `Codec`.
+from Prim.Native.Nat use suc, zero
+from Rattle.protobuf.specs.Fields use Item, Value, bytes, fixed32, fixed64, group, payload, value_in, varint
+from Rattle.protobuf.specs.Readings use Reading, item, mapped, other, refused
+from RattleGenerated.Prelude use Bool, None, Option, Some, ℕ
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+mod _ {A : Type 0} where
+  abbrev pub one : (A → Value) → (number : ℕ) → A → List Item
+  one value_of number it = [ (number, value_of it) ]
+
+  abbrev pub single : (A → Value) → (left_out : A → Bool) → (number : ℕ) → A → List Item
+  single value_of left_out number it = cond (left_out it) [] (one value_of number it)
+
+  abbrev pub maybe : (A → Value) → (number : ℕ) → Option A → List Item
+  maybe _ _ None = []
+  maybe value_of number (Some it) = one value_of number it
+
+  abbrev pub list : (A → Value) → (number : ℕ) → List A → List Item
+  list _ _ [] = []
+  list value_of number (it ∷ rest) = (number, value_of it) ∷ list value_of number rest
+
+  -- Packed numbers, without a tag or a size.
+  abbrev pub run : (A → Value) → List A → List ℕ
+  run _ [] = []
+  run value_of (it ∷ rest) = payload (value_of it) ++ run value_of rest
+
+  abbrev pub packed : (A → Value) → (number : ℕ) → List A → List Item
+  packed _ _ [] = []
+  packed value_of number (it ∷ rest) = [ (number, bytes (run value_of (it ∷ rest))) ]
+
+  abbrev pub read_maybe : (blank : A) → (A → Value → Reading A) → Option A → Value → Reading (Option A)
+  read_maybe blank read None value = mapped Some (read blank value)
+  read_maybe _ read (Some it) value = mapped Some (read it value)
+
+  abbrev pub read_list : (blank : A) → (A → Value → Reading A) → List A → Value → Reading (List A)
+  read_list blank read items value = mapped (λ it. items ++ [ it ]) (read blank value)
+
+  abbrev pub run_step : (A → Reading (List A)) → Reading A → Reading (List A)
+  run_step _ other = refused
+  run_step _ refused = refused
+  run_step next (item it) = next it
+
+  abbrev pub run_on : (Value → Reading A) → (List A → List ℕ → Reading (List A)) → List A → Option (Value × List ℕ) → Reading (List A)
+  run_on _ _ _ None = refused
+  run_on read next items (Some (value, rest)) = run_step (λ it. next (items ++ [ it ]) rest) (read value)
+
+  -- The items of a packed value. `fuel` is there for the recursion to end, and the bytes' `length` is enough.
+  unfoldable pub read_run : (kind : ℕ) → (Value → Reading A) → (fuel : ℕ) → List A → List ℕ → Reading (List A)
+  read_run _ _ zero items from = cond (eqb (length from) 0) (item items) refused
+  read_run kind read (suc fuel) items from =
+      cond (eqb (length from) 0) (item items) (run_on read (read_run kind read fuel) items (value_in kind from))
+
+  abbrev pub read_packed : (kind : ℕ) → (blank : A) → (A → Value → Reading A) → List A → Value → Reading (List A)
+  read_packed kind blank read items (bytes its) = read_run kind (read blank) (length its) items its
+  read_packed _ blank read items (varint n) = read_list blank read items (varint n)
+  read_packed _ blank read items (fixed32 n) = read_list blank read items (fixed32 n)
+  read_packed _ blank read items (fixed64 n) = read_list blank read items (fixed64 n)
+  read_packed _ blank read items group = read_list blank read items group

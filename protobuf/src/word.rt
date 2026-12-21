@@ -1,0 +1,37 @@
+//! Words of a fixed size, with the lowest byte first.
+
+ghost { from Rattle.protobuf.specs.Words use little, word_of };
+
+use std::vec::Vec;
+
+/// The first four bytes as a number.
+pub fn read32(bytes: &[u8]) -> u32
+    requires { 4 ≤ length bytes.now }
+    ensures { result ≡ word_of 4 bytes.now }
+{
+    bytes[0] as u32 + bytes[1] as u32 * 256 + bytes[2] as u32 * 65_536 + bytes[3] as u32 * 16_777_216
+}
+
+/// The first eight bytes as a number.
+pub fn read64(bytes: &[u8]) -> u64
+    requires { 8 ≤ length bytes.now }
+    ensures { result ≡ word_of 8 bytes.now }
+{
+    read32(bytes) as u64 + read32(&bytes[4..]) as u64 * 4_294_967_296
+}
+
+pub fn put32(out: &mut Vec<u8>, word: u32)
+    ensures { out.new ≡ out.old ++ little 4 word }
+{
+    out.push((word % 256) as u8);
+    out.push((word / 256 % 256) as u8);
+    out.push((word / 65_536 % 256) as u8);
+    out.push((word / 16_777_216) as u8);
+}
+
+pub fn put64(out: &mut Vec<u8>, word: u64)
+    ensures { out.new ≡ out.old ++ little 8 word }
+{
+    put32(out, (word % 4_294_967_296) as u32);
+    put32(out, (word / 4_294_967_296) as u32);
+}

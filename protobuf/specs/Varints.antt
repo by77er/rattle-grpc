@@ -1,0 +1,34 @@
+-- Varints. `varint_in` reads one, and `varint_of` is the shortest way to write one.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- What code found is what a spec found, where the bytes after it are a part of the same slice.
+abbrev pub same_rest : {A : Type 0} → Option (A × RefValue (List ℕ)) → Option (A × List ℕ) → Type 0
+same_rest (Some (value, rest)) its = its ≡ Some (value, rest.now)
+same_rest None its = its ≡ None
+
+abbrev pub with_first : (first : ℕ) → Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+with_first first (Some (more, rest)) = Some (first % 128 + more * 128, rest)
+with_first _ None = None
+
+-- At most `left` bytes, of which each but the last has its highest bit set. The last of the ten has just one bit.
+unfoldable pub varint_in : (left : ℕ) → List ℕ → Option (ℕ × List ℕ)
+varint_in zero _ = None
+varint_in (suc left) bytes =
+    let first = get_or bytes 0 0 in
+    cond (eqb (length bytes) 0) None
+      (cond (ltb first 128) (Some (cond (eqb left 0) (first % 2) first, drop 1 bytes))
+        (with_first first (varint_in left (drop 1 bytes))))
+
+-- `left` is only there for the recursion to end, and no value needs more than itself.
+unfoldable pub varint_with : (left value : ℕ) → List ℕ
+varint_with zero value = [ value ]
+varint_with (suc left) value = cond (ltb value 128) [ value ] ((value % 128 + 128) ∷ varint_with left (value / 128))
+
+abbrev pub varint_of : (value : ℕ) → List ℕ
+varint_of value = varint_with value value

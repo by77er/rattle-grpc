@@ -1,0 +1,19 @@
+//! Why some bytes aren't a message.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// They end in the middle of a field, or a varint has more than ten bytes.
+    Truncated,
+    /// A tag's field number is 0 or over 2^29 - 1, or its wire type is 6 or 7.
+    BadTag,
+    /// A group ends that didn't start, or one ends with another's number.
+    BadGroup,
+    /// Messages or groups are nested deeper than the limit.
+    TooDeep,
+    /// The message is longer than the limit.
+    TooLong,
+    /// A string isn't UTF-8.
+    NotUtf8,
+    /// A field's value has another wire type than the field.
+    WrongType,
+}
