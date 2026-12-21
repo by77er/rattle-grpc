@@ -1,0 +1,42 @@
+-- What one end sends is what the other gets. The two ends are ours, and the bytes between them come in pieces of any
+-- size, and may stop at any place.
+from Rattle.grpc_core.specs.Base64 use AreBytes
+from Rattle.grpc_core.specs.Reading use Read, Reading, all_came, all_took
+from Rattle.grpc_core.types use Fine, answer-Answer as Answer, outgoing-Outgoing as Outgoing
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌⊎◌
+from std.Bool use true
+from std.List use List, [], ◌++◌
+use Rattle.grpc_core.specs.Answers as Client
+use Rattle.grpc_core.specs.Replies as Sender
+
+-- What was sent, and what the client was told, for the whole life of each.
+abbrev pub Call : List Sender.Done → List Client.Done → Type 0
+Call sending hearing =
+    (from_ to : Outgoing) × (before after : Answer) × Sender.Begins from_ × Sender.Life sending from_ to
+    × Client.Begins before × Client.Life hearing before after
+
+-- Wherever the connection broke off, the messages that the client was told are the first of those that the server's
+-- handler sent, whole and in order.
+abbrev pub FirstOfTheSent : Type 0
+FirstOfTheSent = (sending : List Sender.Done) (hearing : List Client.Done) (lost : List ℕ) → Call sending hearing
+    → AreBytes (Client.body hearing) → Sender.body (Sender.pieces sending) ≡ Client.body hearing ++ lost
+    → (others : List (List ℕ))
+      × (Sender.messages sending ≡ Client.messages (Client.told hearing) ++ others)
+
+-- If the client is told that all went well, it was told every message that the handler sent. It needs that a status
+-- that says so comes only after all the bytes before it, which HTTP/2 promises.
+abbrev pub FineMeansSame : Type 0
+FineMeansSame = (sending : List Sender.Done) (hearing : List Client.Done) → Call sending hearing
+    → AreBytes (Client.body hearing) → Client.EndsWith Fine (Client.told hearing)
+    → (Client.SaidFine hearing
+        → (Sender.EndsWith (Sender.status true) (Sender.pieces sending)
+            ⊎ Sender.EndsWith (Sender.head_and_status true) (Sender.pieces sending))
+          × (Sender.body (Sender.pieces sending) ≡ Client.body hearing))
+    → Client.messages (Client.told hearing) ≡ Sender.messages sending
+
+-- The same the other way: the messages that a server takes from a request are the first of those that the client sent.
+abbrev pub RequestsArrive : Type 0
+RequestsArrive = (from_ to : Outgoing) (sending : List Sender.Done) (most : ℕ) (reading : List Read) (left lost : List ℕ)
+    → Sender.Begins from_ → Sender.Life sending from_ to → Reading most reading [] left → AreBytes (all_came reading)
+    → Sender.body (Sender.pieces sending) ≡ all_came reading ++ lost
+    → (others : List (List ℕ)) × (Sender.messages sending ≡ all_took reading ++ others)

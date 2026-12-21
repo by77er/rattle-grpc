@@ -16,6 +16,7 @@ import tempfile
 
 INCOMING, OUTGOING, STATUS = "core/src/incoming.rt", "core/src/outgoing.rt", "core/src/status.rt"
 TIMEOUT, BASE64 = "core/src/timeout.rt", "core/src/base64.rt"
+ANSWER = "core/src/answer.rt"
 EXCHANGE, UNTIL = "server/src/exchange.rt", "server/src/until.rt"
 
 # What it breaks, the file, the text to replace, and the new text.
@@ -52,6 +53,29 @@ MUTATIONS = [
     ("more is counted as sent than there is", EXCHANGE, "count.min(length)", "count"),
     ("a call is late though its clock runs", UNTIL, "                    Poll::Pending => Poll::Pending,", "                    Poll::Pending => Poll::Ready(Ended::Late),"),
     ("a call is late though the client gave it up", UNTIL, "Poll::Ready(()) => Poll::Ready(Ended::Canceled)", "Poll::Ready(()) => Poll::Ready(Ended::Late)"),
+    # What a client is told
+    ("a response without a status went well", ANSWER, "None => Code::Unknown,\n        });", "None => Code::Fine,\n        });"),
+    ("a head without a status went well", ANSWER, "None => Phase::Closed(of_http(http_status)),", "None => Phase::Closed(Code::Fine),"),
+    ("another kind of response is read as gRPC's", ANSWER, "http_status == 200 && is_grpc", "http_status == 200"),
+    ("an error page is read as gRPC's", ANSWER, "http_status == 200 && is_grpc", "is_grpc"),
+    ("a second end counts", ANSWER, "    pub fn close(&mut self, code: Code)\n        ensures { Closes code self.old self.new }\n    {\n        if self.phase == Phase::Waiting || self.phase == Phase::Open {".replace("Open", "Running"), "    pub fn close(&mut self, code: Code)\n        ensures { Closes code self.old self.new }\n    {\n        if self.phase != Phase::Known {"),
+    ("a lost connection leaves the call open", ANSWER, "            self.phase = Phase::Closed(code);\n        }\n    }\n\n    /// The client stops", "            self.phase = if code == Code::Unavailable { Phase::Running } else { Phase::Closed(code) };\n        }\n    }\n\n    /// The client stops"),
+    ("bytes count after the end", ANSWER, "if self.phase != Phase::Running {", "if self.phase == Phase::Waiting {"),
+    ("bytes count before the head", ANSWER, "if self.phase != Phase::Running {", "if self.phase == Phase::Known {"),
+    ("the status is told twice", ANSWER, "        self.phase = Phase::Known;\n", ""),
+    ("a message that was cut off went well", ANSWER, "                Phase::Closed(Code::Fine) if !self.incoming.is_empty() => Code::Internal,\n", ""),
+    ("the status is told before the messages", ANSWER, "        let code = match self.incoming.take(most) {", "        if let Phase::Closed(code) = self.phase {\n            self.phase = Phase::Known;\n            return Told::Status(code);\n        }\n        let code = match self.incoming.take(most) {"),
+    ("a call that is over keeps the program waiting", ANSWER, "                Phase::Closed(code) => code,\n", "                Phase::Closed(code) if code != Code::Unavailable => code,\n"),
+    ("a call that was stopped goes on", ANSWER, "            self.incoming = Incoming::new();\n        }", "        }"),
+    ("a refused stream was cancelled", ANSWER, "        7 => Code::Unavailable,\n", "        7 => Code::Cancelled,\n"),
+    ("a status that isn't a number went well", STATUS, "            None => Code::Unknown,\n        }", "            None => Code::Fine,\n        }"),
+    ("an unknown status went well", STATUS, "            _ => Code::Unknown,", "            _ => Code::Fine,"),
+    ("a percent sign eats what follows", STATUS, "        if high < 16 && low < 16 {", "        if high < 16 || low < 16 {"),
+    ("only capital digits are read", STATUS, "        b'a'..=b'f' => digit - b'a' + 10,\n", ""),
+    ("a deadline is rounded down", TIMEOUT, "(rest + 999) / 1000", "rest / 1000"),
+    ("a deadline has nine digits", TIMEOUT, "if seconds < 99_999 {", "if seconds < 100_001 {"),
+    ("a whole hour gets one more", TIMEOUT, "{ 3600 } else { 3599 }", "{ 3600 } else { 3600 }"),
+    ("a deadline has zeros left out at its end", TIMEOUT, "text[zeros..].to_vec()", "text[..8 - zeros].to_vec()"),
 ]
 
 CRATES = {"core": "grpc_core", "server": "rattle_grpc"}

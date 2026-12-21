@@ -1,5 +1,6 @@
 pub mod Answers
 pub mod Base64
+pub mod BothEnds
 pub mod Framing
 pub mod Reading
 pub mod Replies

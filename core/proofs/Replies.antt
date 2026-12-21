@@ -13,7 +13,7 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use refl
 
 -- After the end nothing more is sent.
-over : (life : List Done) (old new : Outgoing) → old.phase ≡ Over → Life life old new → (pieces life ≡ []) × (new.phase ≡ Over)
+pub over : (life : List Done) (old new : Outgoing) → old.phase ≡ Over → Life life old new → (pieces life ≡ []) × (new.phase ≡ Over)
 unfolding Life pieces
 over [] old new is life = grind (is, life)
 over (opened ∷ later) old new is (next, does, _, life) = grind (is, does)

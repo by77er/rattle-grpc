@@ -1,0 +1,122 @@
+-- The claims about both ends.
+from Rattle.grpc_core.crate.proofs.Answers use fine_means_all, last_are, only_what_came, was_framed, first_are
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Base64 use AreBytes
+from Rattle.grpc_core.specs.BothEnds use FineMeansSame, FirstOfTheSent, RequestsArrive
+from Rattle.grpc_core.specs.Framing use first_frame, frame, frames, whole
+from Rattle.grpc_core.specs.Reading use Read, Reading, all_came, all_took, came, none, took
+from Rattle.grpc_core.specs.Replies use Begins, Does, Done, Life, added, body, ended, left, messages, nothing, opened, pieces, sent
+from Rattle.grpc_core.types use Alone, After, Already, Cut, outgoing-Outgoing as Outgoing
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌
+from native.List use drop, drop-drop, drop_left, length, take, take-append-drop, take_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, sym
+use Rattle.grpc_core.crate.proofs.Replies as Sent
+use Rattle.grpc_core.specs.Answers as Client
+
+-- ---- Two rows of messages with the same bytes
+
+number_back : (size : ℕ) → size / 16777216 * 16777216 + size / 65536 % 256 * 65536 + size / 256 % 256 * 256 + size % 256 ≡ size
+number_back size = omega
+
+size_of_first : (one two before after : List ℕ) → frame one ++ before ≡ frame two ++ after → length one ≡ length two
+size_of_first one two before after same = grind (number_back (length one), number_back (length two), same)
+
+same_first : (one two before after : List ℕ) → frame one ++ before ≡ frame two ++ after → (one ≡ two) × (before ≡ after)
+same_first one two before after same =
+    let size = size_of_first one two before after same in
+    let tails : one ++ before ≡ two ++ after = grind (same) in
+    (grind only (tails, size, take_left one before, take_left two after),
+     grind only (tails, size, drop_left one before, drop_left two after))
+
+firsts : (told sent_ : List (List ℕ)) (rest : List ℕ) → frames told ++ rest ≡ frames sent_
+    → (others : List (List ℕ)) × (sent_ ≡ told ++ others)
+unfolding frames
+firsts [] sent_ rest same = (sent_, grind)
+firsts (one ∷ told) [] rest same = grind (same)
+firsts (one ∷ told) (two ∷ sent_) rest same =
+    let (equal, later) = same_first one two (frames told ++ rest) (frames sent_) (grind (same, append_assoc)) in
+    let (others, is) = firsts told sent_ rest later in (others, grind (is, equal))
+
+all_same : (told sent_ : List (List ℕ)) → frames told ≡ frames sent_ → told ≡ sent_
+unfolding frames
+all_same told sent_ same = by_rest (firsts told sent_ [] (grind (same, append-nil)))
+  where
+    none_left : (told others : List (List ℕ)) → frames told ≡ frames (told ++ others) → others ≡ []
+    none_left [] [] is = refl
+    none_left [] (one ∷ others) is = grind (is)
+    none_left (one ∷ told) others is = none_left told others (same_first one one (frames told) (frames (told ++ others)) (grind only is)).1
+    by_rest : (others : List (List ℕ)) × (sent_ ≡ told ++ others) → told ≡ sent_
+    by_rest (others, is) = grind (is, none_left told others (grind (same, is)), append-nil)
+
+-- ---- What was sent, whenever it stopped
+
+abbrev Begun : List Done → Outgoing → Type 0
+Begun life old = (got lost : List (List ℕ)) × (unsent : List ℕ) × (messages life ≡ got ++ lost)
+    × (body (pieces life) ++ unsent ≡ left old ++ frames got)
+
+begun : (life : List Done) (old new : Outgoing) → Life life old new → Begun life old
+unfolding Life pieces body messages frames
+begun [] old new life = ([], [], left old, grind, grind (append-nil))
+begun (opened ∷ later) old new (next, does, _, life) =
+    let (got, lost, unsent, are, is) = begun later next new life in (got, lost, unsent, grind (are), grind (is, does))
+begun (nothing ∷ later) old new (next, does, _, life) =
+    let (got, lost, unsent, are, is) = begun later next new life in (got, lost, unsent, grind (are), grind (is, does))
+begun (added message ∷ later) old new (next, does, _, life) =
+    let (got, lost, unsent, are, is) = begun later next new life in
+    (message ∷ got, lost, unsent, grind (are), grind (lists, is, does))
+begun (sent bytes ∷ later) old new (next, does, _, life) =
+    let (got, lost, unsent, are, is) = begun later next new life in
+    let rest : left next ≡ drop (length bytes) (left old) = grind (does, drop-drop) in
+    let joined : left old ≡ bytes ++ left next = grind only (does.1, rest, take-append-drop (length bytes) (left old)) in
+    (got, lost, unsent, grind (are), grind only (is, joined, append_assoc))
+begun (ended is_fine Already ∷ later) old new (next, does, _, life) =
+    ([], messages later, left old, grind, grind (Sent.over later next new does.0 life, append-nil))
+begun (ended is_fine Alone ∷ later) old new (next, does, _, life) =
+    ([], messages later, left old, grind, grind (Sent.over later next new does.0 life, append-nil))
+begun (ended is_fine After ∷ later) old new (next, does, _, life) =
+    ([], messages later, left old, grind, grind (Sent.over later next new does.0 life, append-nil))
+begun (ended is_fine Cut ∷ later) old new (next, does, _, life) =
+    ([], messages later, left old, grind, grind (Sent.over later next new does.0 life, append-nil))
+
+-- Whole messages at the front of what was sent are the first of those that were sent.
+arrive : (life : List Done) (old new : Outgoing) (got : List (List ℕ)) (rest : List ℕ) → Begins old → Life life old new
+    → body (pieces life) ≡ frames got ++ rest → (others : List (List ℕ)) × (messages life ≡ got ++ others)
+arrive life old new got rest begins lives same =
+    let (all, lost, unsent, are, is) = begun life old new lives in
+    let (others, more) = firsts got all (rest ++ unsent) (grind (same, is, begins, append_assoc)) in
+    (others ++ lost, grind (are, more, append_assoc))
+
+pub first_of_the_sent : FirstOfTheSent
+first_of_the_sent sending hearing lost (from_, to, before, after, begins, sends, starts, hears) are same =
+    let (rest, is) = only_what_came before after hearing starts are hears in
+    arrive sending from_ to (Client.messages (Client.told hearing)) (rest ++ lost) begins sends
+      (grind only (same, is, append_assoc))
+
+pub fine_means_same : FineMeansSame
+fine_means_same sending hearing (from_, to, before, after, begins, sends, starts, hears) are fine delivers =
+    let (said, whole_) = fine_means_all before after hearing starts are hears fine in
+    let (ends, same) = delivers said in
+    let every = Sent.fine_means_all from_ to sending begins sends ends in
+    all_same (Client.messages (Client.told hearing)) (messages sending) (grind only (whole_, same, every))
+
+-- ---- Requests
+
+read_so_far : (most : ℕ) (life : List Read) (old new : List ℕ) → AreBytes (old ++ all_came life) → Reading most life old new
+    → old ++ all_came life ≡ frames (all_took life) ++ new
+unfolding Reading all_came all_took frames
+read_so_far most [] old new are reading = grind (append-nil, reading)
+read_so_far most (came bytes ∷ later) old new are (next, does, reading) =
+    grind (read_so_far most later next new (grind (are, does, append_assoc)) reading, does, append_assoc)
+read_so_far most (none ∷ later) old new are (next, does, reading) =
+    grind (read_so_far most later next new (grind (are, does)) reading, does)
+read_so_far most (took message ∷ later) old new are (next, does, reading) =
+    let split : old ++ all_came later ≡ frame message ++ (next ++ all_came later) =
+        grind only (was_framed most old message next (first_are old (all_came later) are) does, append_assoc) in
+    let still = last_are (frame message) (next ++ all_came later) (grind only (split, are)) in
+    grind only (read_so_far most later next new still reading, split, append_assoc)
+
+pub requests_arrive : RequestsArrive
+requests_arrive from_ to sending most reading left_ lost begins sends reads are same =
+    arrive sending from_ to (all_took reading) (left_ ++ lost) begins sends
+      (grind (same, read_so_far most reading [] left_ are reads, append_assoc))
