@@ -7,6 +7,8 @@ from model import snake
 class Code:
     def __init__(self, library):
         self.library = library
+        # A message that holds itself isn't proved to end, only to do what it says if it ends.
+        self.rings = any(message.ring for message in library.own)
 
     # ---- Names
 
@@ -46,22 +48,23 @@ class Code:
         parts = [self.head()]
         parts += [self.enum(name, enum) for name, enum in self.library.enums]
         for message in self.library.own:
-            parts += [self.oneof(message, field) for field in message.fields if field.shape == "oneof"]
-            parts.append(self.message(message))
+            total = "#[total]\n" if self.rings and not message.ring else ""
+            parts += [self.oneof(message, field, total) for field in message.fields if field.shape == "oneof"]
+            parts.append(self.message(message, total))
         parts += [self.service(path, service) for path, service in self.library.services]
         return "\n".join(parts)
 
     def head(self):
-        return """// Made from .proto files by rattle_proto_library. Don't edit it.
+        total = "" if self.rings else "#![total]\n"
+        return f"""// Made from .proto files by rattle_proto_library. Don't edit it.
 
 #![targets("x86_64-linux")]
-#![total]
-#![never_panics]
+{total}#![never_panics]
 
-use protobuf::codec::{self, Codec as _};
-use protobuf::message::{self, Message as _};
-use protobuf::{error, field, pair, scalar, service, shape};
-use std::{boxed, future, option, result, string, vec};
+use protobuf::codec::{{self, Codec as _}};
+use protobuf::message::{{self, Message as _}};
+use protobuf::{{error, field, pair, scalar, service, shape}};
+use std::{{boxed, future, option, result, string, vec}};
 """
 
     def enum(self, name, enum):
@@ -96,7 +99,7 @@ impl {name} {{
 }}
 """
 
-    def oneof(self, message, field):
+    def oneof(self, message, field, total):
         name, spec = field.type, f"specs.{field.type}-items"
         lines = "\n".join(f"    {it.name}({self.type_of(it.item, it.boxed)})," for it in field.members)
         puts = "\n".join(
@@ -113,7 +116,7 @@ pub enum {name} {{
 {lines}
 }}
 
-fn put_{name}(item: &option::Option<{name}>, out: &mut vec::Vec<u8>)
+{total}fn put_{name}(item: &option::Option<{name}>, out: &mut vec::Vec<u8>)
     ensures {{ out.new ≡ out.old ++ specs.records ({spec} item.now) }}
 {{
     match item {{
@@ -122,7 +125,7 @@ fn put_{name}(item: &option::Option<{name}>, out: &mut vec::Vec<u8>)
     }}
 }}
 
-fn size_{name}(item: &option::Option<{name}>) -> u64
+{total}fn size_{name}(item: &option::Option<{name}>) -> u64
     ensures {{ result ≡ specs.capped (length (specs.records ({spec} item.now))) }}
 {{
     match item {{
@@ -140,7 +143,7 @@ fn size_{name}(item: &option::Option<{name}>) -> u64
         shape = "packed" if field.shape == "loose" else self.shape(field)
         return f"shape::read_{shape}::<{generics}>({slot}, {rest}"
 
-    def message(self, message):
+    def message(self, message, total):
         name = message.name
         types = "\n".join(f"    pub {it.name}: {self.field_type(it)}," for it in message.fields)
         blanks, sizes, puts, reads = [], [], [], []
@@ -193,20 +196,20 @@ impl message::Message for {name} {{
     ghost wire = {{ specs.{name}-wire }};
     ghost step = {{ specs.{name}-step }};
 
-    fn new() -> {name} {{
+    {total}fn new() -> {name} {{
         {name} {{ {', '.join(blanks + ['unknown_fields: vec::Vec::new()'])} }}
     }}
 
-    fn encoded_len(&self) -> u64 {{
+    {total}fn encoded_len(&self) -> u64 {{
         let size = self.unknown_fields.len() as u64;
 {sum_of}        size
     }}
 
-    fn put(&self, out: &mut vec::Vec<u8>) {{
+    {total}fn put(&self, out: &mut vec::Vec<u8>) {{
 {put_all}        shape::put_unknown(&self.unknown_fields, out);
     }}
 
-    fn merge_field(&mut self, field: &field::Field<'_>, depth: u32) -> result::Result<(), error::DecodeError> {{
+    {total}fn merge_field(&mut self, field: &field::Field<'_>, depth: u32) -> result::Result<(), error::DecodeError> {{
         let known = {known};
         if !known {{
             shape::put_unknown(field.raw, &mut self.unknown_fields);

@@ -1,7 +1,7 @@
 -- That what is written reads back: tags, values, and whole fields.
 from Prim.Native.Nat use suc, zero
 from Rattle.protobuf.specs.Fields use Field, Value, bytes, field_in, fixed32, fixed64, group, kind_of, payload, record_of, tag_in, tag_of, value_in, varint, with_raw
-from Rattle.protobuf.specs.Lemmas.Varints use varint-again, varint-small
+from Rattle.protobuf.specs.Lemmas.Varints use varint-again, varint-short
 from Rattle.protobuf.specs.Lemmas.Words use little-length, word-again
 from Rattle.protobuf.specs.Varints use varint_in, varint_of
 from Rattle.protobuf.specs.Words use little, word_of
@@ -28,7 +28,7 @@ pub tag-again : (number kind : ℕ) (rest : List ℕ) → IsNumber number → ki
     → tag_in (tag_of number kind ++ rest) ≡ Some (number, kind, rest)
 unfolding tag_in
 tag-again number kind rest is few =
-    grind (number-again (number * 8 + kind) rest)
+    grind (number-again (number * 8 + kind) rest, length-append, varint-short 4 (number * 8 + kind) (number * 8 + kind) omega)
 
 pub value-again : (value : Value) (rest : List ℕ) → Fits value
     → value_in (kind_of value) (payload value ++ rest) ≡ Some (value, rest)

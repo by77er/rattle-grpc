@@ -124,7 +124,7 @@ fn main() -> u8 {
             Err(error) => ConformanceResponse_Result::RuntimeError(name(error)),
         };
         let mut response = ConformanceResponse::new();
-        response.result = Some(result);
+        response.result_ = Some(result);
         let response = encode(&response);
         if !write_all(&(response.len() as u32).to_le_bytes()) || !write_all(&response) {
             return 1;

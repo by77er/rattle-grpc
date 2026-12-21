@@ -3,4 +3,7 @@ load("//codegen:defs.bzl", "rattle_proto_library")
 rattle_proto_library(
     name = "ring",
     srcs = ["ring.proto"],
+    visibility = ["//tests/protobuf:__subpackages__"],
 )
+
+exports_files(["ring.proto"], visibility = ["//tests/protobuf:__pkg__"])

@@ -65,3 +65,16 @@ unfolding varint_with
 varint-few left zero value a = grind
 varint-few zero (suc fuel) value a = grind
 varint-few (suc left) (suc fuel) value a = grind (grow left, varint-few left fuel (value / 128))
+
+wider : (left : ℕ) → 128 ^ suc (suc left) ≡ 128 * 128 ^ suc left
+wider left = let e : suc (suc left) ≡ 1 + suc left = omega in ap (λ n. 128 ^ n) e ∙ pow-add 128 1 (suc left)
+
+one_wide : 128 ^ 1 ≡ 128
+one_wide = refl
+
+-- Seven bits to a byte.
+pub varint-short : (left fuel value : ℕ) → value < 128 ^ suc left → length (varint_with fuel value) ≤ suc left
+unfolding varint_with
+varint-short left zero value a = grind
+varint-short zero (suc fuel) value a = grind one_wide
+varint-short (suc left) (suc fuel) value a = grind (wider left, varint-short left fuel (value / 128))

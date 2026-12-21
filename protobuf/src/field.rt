@@ -47,7 +47,7 @@ fn read_tag<'a>(bytes: &'a [u8]) -> Result<(Tag, &'a [u8]), DecodeError>
         None => return Err(DecodeError::Truncated),
     };
     let kind = tag % 8;
-    if tag < 8 || tag >= 4_294_967_296 || kind > 5 {
+    if tag < 8 || tag >= 4_294_967_296 || kind > 5 || rest.len() + 5 < bytes.len() {
         return Err(DecodeError::BadTag);
     }
     Ok((Tag { number: (tag / 8) as u32, kind: kind as u32 }, rest))

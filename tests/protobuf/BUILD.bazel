@@ -1,0 +1,53 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# The official suite. Its runner takes a few minutes to build.
+sh_test(
+    name = "conformance_test",
+    size = "small",
+    srcs = ["run.sh"],
+    args = [
+        "$(location conformance.py)",
+        "$(location @protobuf//conformance:conformance_test_runner)",
+        "$(location //tests/protobuf/conformance:testee)",
+    ],
+    data = [
+        "conformance.py",
+        "//tests/protobuf/conformance:testee",
+        "@protobuf//conformance:conformance_test_runner",
+    ],
+)
+
+_PROTOC = [
+    "against_protoc.py",
+    "wire.py",
+    "//codegen:generator",
+    "//tests/protobuf/conformance:testee",
+    "//tests/protobuf/demo:demo.proto",
+    "//tests/protobuf/ring:ring.proto",
+    "@conformance_protos//:src/google/protobuf/test_messages_proto3.proto",
+    "@protoc//:bin/protoc",
+    "@protoc//:include/google/protobuf/any.proto",
+    "@protoc//:include/google/protobuf/duration.proto",
+    "@protoc//:include/google/protobuf/field_mask.proto",
+    "@protoc//:include/google/protobuf/struct.proto",
+    "@protoc//:include/google/protobuf/timestamp.proto",
+    "@protoc//:include/google/protobuf/wrappers.proto",
+]
+
+# Random messages, and broken ones, read by this library and by protoc. `--test_arg=--cases=50000` tries more of them.
+sh_test(
+    name = "against_protoc_test",
+    size = "medium",
+    srcs = ["run.sh"],
+    args = [
+        "$(location against_protoc.py)",
+        "--protoc=$(location @protoc//:bin/protoc)",
+        "--testee=$(location //tests/protobuf/conformance:testee)",
+        "--include=$(location @protoc//:include/google/protobuf/any.proto)",
+        "--demo=$(location //tests/protobuf/demo:demo.proto)",
+        "--ring=$(location //tests/protobuf/ring:ring.proto)",
+        "--suite=$(location @conformance_protos//:src/google/protobuf/test_messages_proto3.proto)",
+        "--codegen=codegen",
+    ],
+    data = _PROTOC,
+)

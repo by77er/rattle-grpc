@@ -23,14 +23,14 @@ pub record Field : Type 0 where
   pub value : Value
   pub raw : List ℕ
 
--- The number, the wire type, and the bytes after the tag.
-abbrev pub tag_after : Option (ℕ × List ℕ) → Option (ℕ × ℕ × List ℕ)
-tag_after None = None
-tag_after (Some (tag, rest)) =
-    cond (leb 8 tag && ltb tag 4294967296 && leb (tag % 8) 5) (Some (tag / 8, tag % 8, rest)) None
+-- The number, the wire type, and the bytes after the tag, which has five at most. `size` is how many there were.
+abbrev pub tag_after : (size : ℕ) → Option (ℕ × List ℕ) → Option (ℕ × ℕ × List ℕ)
+tag_after _ None = None
+tag_after size (Some (tag, rest)) =
+    cond (leb 8 tag && leb size (length rest + 5) && ltb tag 4294967296 && leb (tag % 8) 5) (Some (tag / 8, tag % 8, rest)) None
 
 unfoldable pub tag_in : List ℕ → Option (ℕ × ℕ × List ℕ)
-tag_in from = tag_after (varint_in 10 from)
+tag_in from = tag_after (length from) (varint_in 10 from)
 
 abbrev pub number_after : Option (ℕ × List ℕ) → Option (Value × List ℕ)
 number_after None = None
