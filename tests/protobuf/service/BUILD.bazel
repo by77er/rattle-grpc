@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A service, run on a call that is only queues.
+rattle_binary(
+    name = "service",
+    proved = False,
+    visibility = ["//tests/protobuf:__pkg__"],
+    deps = [
+        "//protobuf",
+        "//tests/protobuf/demo",
+        "@rattle//library/std",
+    ],
+)

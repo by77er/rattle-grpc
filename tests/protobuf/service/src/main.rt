@@ -1,0 +1,191 @@
+//! Runs the generated `serve_drawing` on a call that is only queues, with a method of each kind.
+
+#![targets("x86_64-linux")]
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::string::String;
+use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
+use std::vec::Vec;
+
+use demo::{serve_drawing, Drawing, DrawingCall, Point, Shape};
+use protobuf::error::DecodeError;
+use protobuf::message::{decode, encode, Message};
+use protobuf::service::{Call, Closed, Refusal, Replies, Requests};
+
+/// How a call fails here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Status {
+    Broken,
+    NoPoints,
+}
+
+impl From<Closed> for Status {
+    fn from(_closed: Closed) -> Status {
+        Status::Broken
+    }
+}
+
+#[derive(Drop)]
+struct Queues {
+    requests: Mutex<VecDeque<Vec<u8>>>,
+    replies: Mutex<Vec<Vec<u8>>>,
+    refusal: Mutex<Option<Refusal>>,
+    uses: Mutex<u32>,
+}
+
+impl Queues {
+    fn new(requests: Vec<Vec<u8>>) -> Queues {
+        let mut queue = VecDeque::new();
+        for request in requests {
+            queue.push_back(request);
+        }
+        Queues {
+            requests: Mutex::new(queue),
+            replies: Mutex::new(Vec::new()),
+            refusal: Mutex::new(None),
+            uses: Mutex::new(0),
+        }
+    }
+
+    fn count(&self) {
+        *self.uses.lock() += 1;
+    }
+}
+
+impl Call for Queues {
+    async fn receive(&self) -> Result<Option<Vec<u8>>, Closed> {
+        self.count();
+        Ok(self.requests.lock().pop_front())
+    }
+
+    async fn send(&self, message: Vec<u8>) -> Result<(), Closed> {
+        self.count();
+        self.replies.lock().push(message);
+        Ok(())
+    }
+
+    fn refuse(&self, reason: Refusal) {
+        self.count();
+        *self.refusal.lock() = Some(reason);
+    }
+}
+
+struct Studio;
+
+impl Drawing<Queues, Status> for Studio {
+    async fn draw(&self, _call: &Queues, request: Shape) -> Result<Point, Status> {
+        match request.points.into_iter().next() {
+            Some(point) => Ok(point),
+            None => Err(Status::NoPoints),
+        }
+    }
+
+    async fn watch<'a>(&self, _call: &'a Queues, request: Shape, mut replies: Replies<'a, Queues, Point>) -> Result<(), Status>
+    where
+        Queues: 'a,
+    {
+        for point in request.points {
+            replies.send(&point).await?;
+        }
+        Ok(())
+    }
+
+    async fn send<'a>(&self, _call: &'a Queues, mut requests: Requests<'a, Queues, Point>) -> Result<Shape, Status>
+    where
+        Queues: 'a,
+    {
+        let mut shape = Shape::new();
+        while let Some(point) = requests.next().await? {
+            shape.points.push(point);
+        }
+        Ok(shape)
+    }
+
+    async fn talk<'a>(
+        &self,
+        _call: &'a Queues,
+        mut requests: Requests<'a, Queues, Point>,
+        mut replies: Replies<'a, Queues, Shape>,
+    ) -> Result<(), Status>
+    where
+        Queues: 'a,
+    {
+        while let Some(point) = requests.next().await? {
+            let mut shape = Shape::new();
+            shape.points.push(point);
+            replies.send(&shape).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Nothing here waits, so one poll is enough. A server may run the future on another thread, so it has to be `Send`.
+fn finish<F: Future + Drop + Send>(future: F) -> F::Output {
+    let mut future = Box::pin(future);
+    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("a future waits"),
+    }
+}
+
+/// What the call gives, its replies, why its requests were refused, and how often it was used.
+fn run(path: &str, requests: Vec<Vec<u8>>) -> (Option<Result<(), Status>>, Vec<Vec<u8>>, Option<Refusal>, u32) {
+    let call = Queues::new(requests);
+    let answer = finish(serve_drawing::<Studio, Queues, Status>(&Studio, path, &call));
+    let Queues { replies, refusal, uses, .. } = call;
+    (answer, replies.into_inner(), refusal.into_inner(), uses.into_inner())
+}
+
+fn point(x: i32) -> Point {
+    let mut point = Point::new();
+    point.x = x;
+    point.label = String::from("a point");
+    point
+}
+
+fn shape(points: Vec<Point>) -> Shape {
+    let mut shape = Shape::new();
+    shape.points = points;
+    shape
+}
+
+fn main() {
+    let two = encode(&shape(vec![point(1), point(2)]));
+    let (first, second) = (encode(&point(1)), encode(&point(2)));
+
+    // Unary.
+    let (answer, replies, refusal, _) = run("/demo.v1.Drawing/Draw", vec![two.clone()]);
+    assert!(answer == Some(Ok(())) && replies == vec![first.clone()] && refusal == None);
+    let (answer, replies, ..) = run("/demo.v1.Drawing/Draw", vec![Vec::new()]);
+    assert!(answer == Some(Err(Status::NoPoints)) && replies.is_empty());
+
+    // Server streaming, client streaming, and both.
+    let (answer, replies, ..) = run("/demo.v1.Drawing/Watch", vec![two.clone()]);
+    assert!(answer == Some(Ok(())) && replies == vec![first.clone(), second.clone()]);
+    let (answer, replies, ..) = run("/demo.v1.Drawing/Send", vec![first.clone(), second.clone()]);
+    assert!(answer == Some(Ok(())) && replies == vec![two.clone()]);
+    let (answer, replies, ..) = run("/demo.v1.Drawing/Talk", vec![first.clone(), second.clone()]);
+    assert!(answer == Some(Ok(())) && replies.len() == 2 && decode::<Shape>(&replies[1]).unwrap() == shape(vec![point(2)]));
+
+    // Requests that can't be used.
+    for path in ["/demo.v1.Drawing/Draw", "/demo.v1.Drawing/Watch"] {
+        let (answer, replies, refusal, _) = run(path, Vec::new());
+        assert!(answer == Some(Err(Status::Broken)) && replies.is_empty() && refusal == Some(Refusal::NoMessage));
+        let (answer, replies, refusal, _) = run(path, vec![two.clone(), two.clone()]);
+        assert!(answer == Some(Err(Status::Broken)) && replies.is_empty() && refusal == Some(Refusal::ManyMessages));
+    }
+    for path in ["/demo.v1.Drawing/Draw", "/demo.v1.Drawing/Send", "/demo.v1.Drawing/Talk"] {
+        let (answer, replies, refusal, _) = run(path, vec![vec![8]]);
+        assert!(answer == Some(Err(Status::Broken)) && replies.is_empty());
+        assert!(refusal == Some(Refusal::Unreadable(DecodeError::Truncated)));
+    }
+
+    // Another service's paths leave the call alone.
+    for path in ["", "/", "/demo.v1.Drawing/", "/demo.v1.Drawing/draw", "/demo.v1.Drawing/Draw/", "demo.v1.Drawing/Draw", "/other/Draw"] {
+        let (answer, _, _, uses) = run(path, vec![two.clone()]);
+        assert!(answer == None && uses == 0 && DrawingCall::of(path) == None);
+    }
+    assert!(DrawingCall::of(DrawingCall::Talk.path()) == Some(DrawingCall::Talk));
+}

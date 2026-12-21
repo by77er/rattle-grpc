@@ -2,6 +2,8 @@
 
 import re
 
+from model import camel
+
 HEAD = """-- Made from .proto files by rattle_proto_library. Don't edit it.
 from Prim.Native.Nat use suc, zero
 from Rattle.protobuf.specs.Fields use Field, Item, Value
@@ -11,7 +13,7 @@ from Rattle.protobuf.specs.Pairs use of_pair, to_pair
 from Rattle.protobuf.specs.Readings use Reading, mapped, settled
 use Rattle.protobuf.specs.Scalars as scalars
 use Rattle.protobuf.specs.Shapes as shapes
-from RattleGenerated.Prelude use Bool, None, Option, Some, ℕ, ℤ
+from RattleGenerated.Prelude use Bool, None, Option, Some, ℕ, ℤ, ◌≡◌
 from native.Bool use eqb
 from RattleIeee.Float use Float
 from std.Bool use cond
@@ -97,7 +99,30 @@ class Specs:
             ring = [it for it in library.own if it is message or it in message.ring]
             done.update(ring)
             out.append(self.ring_text(ring) if message.ring else self.message_text(message))
+        out += [self.service(path, service) for path, service in library.services]
         return with_types(library, "".join(out))
+
+    def service(self, path, service):
+        name = service.name
+        paths = "".join(
+            f"{name}-path types.{name}Call.{camel(method.name)} = [ {', '.join(str(it) for it in f'/{path}/{method.name}'.encode())} ]\n" for method in service.method
+        )
+        return f"""
+-- The paths of `{path}`, as bytes.
+abbrev pub {name}-path : types.{name}Call → List ℕ
+{paths}
+abbrev pub {name}-HasNo : List ℕ → Type 0
+{name}-HasNo path = (which : types.{name}Call) → ¬ ({name}-path which ≡ path)
+
+abbrev pub {name}-Is : List ℕ → Option types.{name}Call → Type 0
+{name}-Is path (Some which) = {name}-path which ≡ path
+{name}-Is path None = {name}-HasNo path
+
+-- There is an answer just if the service has the path.
+abbrev pub {name}-Answers : {{A : Type 0}} → List ℕ → Option A → Type 0
+{name}-Answers path (Some _) = (which : types.{name}Call) × ({name}-path which ≡ path)
+{name}-Answers path None = {name}-HasNo path
+"""
 
     def oneof_text(self, field):
         lines = "\n".join(
@@ -378,16 +403,18 @@ def with_types(library, text):
 
 
 def in_order(messages):
-    """Each message after those that it holds."""
+    """Each message after those that it holds, and the ones of a ring together."""
     out, seen = [], set()
 
     def add(message):
         if message in seen or message not in messages:
             return
-        seen.add(message)
-        for it in message.reaches:
-            add(it)
-        out.append(message)
+        ring = [it for it in messages if it is message or it in message.ring]
+        seen.update(ring)
+        for one in ring:
+            for it in one.reaches:
+                add(it)
+        out.extend(ring)
 
     for message in messages:
         add(message)

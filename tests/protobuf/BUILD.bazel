@@ -51,3 +51,12 @@ sh_test(
     ],
     data = _PROTOC,
 )
+
+# The generated dispatcher, with a method of each kind and a call that is only queues.
+sh_test(
+    name = "service_test",
+    size = "small",
+    srcs = ["exec.sh"],
+    args = ["$(location //tests/protobuf/service)"],
+    data = ["//tests/protobuf/service"],
+)

@@ -19,7 +19,7 @@ pub const MOST_LEVELS: u32 = 100;
 pub const MOST_BYTES: usize = 2_147_483_647;
 
 /// A type that `.proto` files define. The generator writes its impls.
-pub trait Message: Drop {
+pub trait Message: Drop + Send {
     /// A message with no field set.
     ghost empty: { Self };
     /// Its bytes: the fields that are set by their number, and then the unknown ones as they came.

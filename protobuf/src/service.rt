@@ -11,7 +11,7 @@
 //! | two-way streaming | `call: &'a C`, `requests: Requests<'a, C, T>`, `replies: Replies<'a, C, U>` | `Result<(), E>` |
 //!
 //! An impl can write each method as an `async fn`. The trait has it as a `fn` that gives a future, to say that a server may
-//! drop that before it ends, as it does when a client cancels.
+//! drop that before it ends, as it does when a client cancels, and may run it on any thread.
 //!
 //! Where `E` has a `From<Closed>`, a method can use `?` on what a stream gives.
 
@@ -27,20 +27,32 @@ use crate::message::{decode, encode, Message};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Closed;
 
+/// Why a call's requests can't be used.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// A message can't be read.
+    Unreadable(DecodeError),
+    /// The call takes one message, and none came.
+    NoMessage,
+    /// The call takes one message, and more came.
+    ManyMessages,
+}
+
 /// What a server has to give for calls to stream messages, each as its bytes.
 /// The methods share the call, so that one part of a method may wait for a request while another sends a reply.
-pub trait Call {
+pub trait Call: Sync {
     /// The next message that came in, or `None` after the last.
-    fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop;
+    fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop + Send;
 
     /// Sends a message, and waits while the other side has no room for it.
-    fn send(&self, message: Vec<u8>) -> impl Future<Output = Result<(), Closed>> + Drop;
+    fn send(&self, message: Vec<u8>) -> impl Future<Output = Result<(), Closed>> + Drop + Send;
 
-    /// The last message that came in can't be read. The method that asked for it gets `Closed`.
-    fn refuse(&self, error: DecodeError);
+    /// The requests that came in can't be used. Whoever asked for one gets `Closed`.
+    fn refuse(&self, reason: Refusal);
 }
 
 /// The messages that come in, one by one.
+#[derive(Drop)]
 pub struct Requests<'a, C, T> {
     call: &'a C,
     of: PhantomData<T>,
@@ -61,7 +73,7 @@ impl<'a, C: Call, T: Message> Requests<'a, C, T> {
         match decode(&bytes) {
             Ok(message) => Ok(Some(message)),
             Err(error) => {
-                self.call.refuse(error);
+                self.call.refuse(Refusal::Unreadable(error));
                 Err(Closed)
             }
         }
@@ -69,6 +81,7 @@ impl<'a, C: Call, T: Message> Requests<'a, C, T> {
 }
 
 /// Where messages go out, one by one.
+#[derive(Drop)]
 pub struct Replies<'a, C, T> {
     call: &'a C,
     of: PhantomData<T>,
@@ -85,4 +98,33 @@ impl<'a, C: Call, T: Message> Replies<'a, C, T> {
         let bytes = encode(message);
         self.call.send(bytes).await
     }
+}
+
+/// The request of a call that takes just one. The generated `serve` functions use it.
+#[partial]
+pub async fn only_request<C: Call, T: Message>(call: &C) -> Result<T, Closed> {
+    let bytes = match call.receive().await? {
+        Some(bytes) => bytes,
+        None => {
+            call.refuse(Refusal::NoMessage);
+            return Err(Closed);
+        }
+    };
+    if call.receive().await?.is_some() {
+        call.refuse(Refusal::ManyMessages);
+        return Err(Closed);
+    }
+    match decode(&bytes) {
+        Ok(message) => Ok(message),
+        Err(error) => {
+            call.refuse(Refusal::Unreadable(error));
+            Err(Closed)
+        }
+    }
+}
+
+/// Sends the reply of a call that gives just one.
+#[partial]
+pub async fn only_reply<C: Call, T: Message>(call: &C, reply: T) -> Result<(), Closed> {
+    call.send(encode(&reply)).await
 }

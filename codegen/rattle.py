@@ -1,7 +1,7 @@
 """Writes the Rattle code of a library."""
 
 
-from model import snake
+from model import camel, snake
 
 
 class Code:
@@ -220,35 +220,103 @@ impl message::Message for {name} {{
 """
 
     def service(self, path, service):
-        methods, tick = [], "'"
+        name, small, methods, arms = service.name, snake(service.name), [], []
         for method in service.method:
             takes = self.path(self.library.messages[method.input_type])
             gives = self.path(self.library.messages[method.output_type])
-            inputs, output = [], gives
+            streams = method.client_streaming or method.server_streaming
+            inputs, given, output = [], [], gives
             if method.client_streaming:
                 inputs.append(f"requests: service::Requests<'a, C, {takes}>")
+                given.append("service::Requests::new(call)")
             else:
                 inputs.append(f"request: {takes}")
+                given.append("request")
             if method.server_streaming:
                 inputs.append(f"replies: service::Replies<'a, C, {gives}>")
+                given.append("service::Replies::new(call)")
                 output = "()"
-            streams = method.client_streaming or method.server_streaming
+            life, call, where = ("<'a>", "&'a C", " where C: 'a") if streams else ("", "&C", "")
             methods.append(
-                f"    /// The call `/{path}/{method.name}`.\n    fn {snake(method.name)}{'<' + tick + 'a>' if streams else ''}"
-                f"(&self, call: &{tick + 'a ' if streams else ''}C, {', '.join(inputs)})"
-                f" -> impl future::Future<Output = result::Result<{output}, E>> + Drop{' where C: ' + tick + 'a' if streams else ''};"
+                f"    /// The call `/{path}/{method.name}`.\n    fn {snake(method.name)}{life}"
+                f"(&self, call: {call}, {', '.join(inputs)})"
+                f" -> impl future::Future<Output = result::Result<{output}, E>> + Drop + Send{where};"
             )
-        body = "\n\n".join(methods)
-        paths = "\n".join(
-            f"pub const {snake(service.name).upper()}_{snake(method.name).upper()}: &str = \"/{path}/{method.name}\";"
-            for method in service.method
-        )
+            before = "" if method.client_streaming else f"""
+            let request = match service::only_request::<C, {takes}>(call).await {{
+                Ok(request) => request,
+                Err(closed) => return Err(E::from(closed)),
+            }};"""
+            run = f"service.{snake(method.name)}(call, {', '.join(given)}).await"
+            after = run if method.server_streaming else f"""let reply = {run}?;
+            match service::only_reply(call, reply).await {{
+                Ok(()) => Ok(()),
+                Err(closed) => Err(E::from(closed)),
+            }}"""
+            arms.append(f"        {name}Call::{camel(method.name)} => {{{before}\n            {after}\n        }}")
+        nl = "\n"
+        cases = [(camel(method.name), f"/{path}/{method.name}") for method in service.method]
+        enum = nl.join(f"    /// `{full}`\n    {case}," for case, full in cases)
+        of = nl.join(f'            "{full}" => Some({name}Call::{case}),' for case, full in cases)
+        paths = nl.join(f'            {name}Call::{case} => "{full}",' for case, full in cases)
         return f"""
-// The path of each call of `{path}`.
-{paths}
+/// `{path}`, as `protobuf::service` describes it. `C` is a `service::Call`, which a bound here can't say yet.
+pub trait {name}<C, E> {{
+{(nl + nl).join(methods)}
+}}
 
-/// `{path}`, as `protobuf::service` describes it.
-pub trait {service.name}<C: service::Call, E> {{
-{body}
+/// The calls of `{path}`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum {name}Call {{
+{enum}
+}}
+
+impl {name}Call {{
+    /// The call with this path, or `None` if the service has none.
+    #[total]
+    pub fn of(path: &str) -> option::Option<{name}Call>
+        ensures {{ specs.{name}-Is path.now result }}
+    {{
+        match path {{
+{of}
+            _ => None,
+        }}
+    }}
+
+    #[total]
+    pub fn path(self) -> &'static str
+        ensures {{ result.now ≡ specs.{name}-path self }}
+    {{
+        match self {{
+{paths}
+        }}
+    }}
+}}
+
+/// Runs a call from its first request to its last reply.
+#[partial]
+pub async fn run_{small}<S: {name}<C, E> + Sync, C: service::Call, E: From<service::Closed> + Drop + Send>(
+    service: &S,
+    which: {name}Call,
+    call: &C,
+) -> result::Result<(), E> {{
+    match which {{
+{nl.join(arms)}
+    }}
+}}
+
+/// Runs the call with this path, or gives `None` if the service has none. Then it leaves `service` and `call` alone.
+#[partial]
+pub async fn serve_{small}<S: {name}<C, E> + Sync, C: service::Call, E: From<service::Closed> + Drop + Send>(
+    service: &S,
+    path: &str,
+    call: &C,
+) -> option::Option<result::Result<(), E>>
+    ensures {{ specs.{name}-Answers path.now result }}
+{{
+    match {name}Call::of(path) {{
+        Some(which) => Some(run_{small}(service, which, call).await),
+        None => None,
+    }}
 }}
 """
