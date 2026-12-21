@@ -4,6 +4,7 @@ use crate::metadata::Metadata;
 use grpc_core::status::{Code, escape};
 use protobuf::service::Closed;
 use rattle_h2::Field;
+use rattle_service::{Busy, LayerError, TimedOut, TooLarge, Unauthorized};
 use std::vec::Vec;
 
 #[derive(Drop)]
@@ -38,6 +39,43 @@ impl Status {
 impl From<Closed> for Status {
     fn from(_closed: Closed) -> Status {
         Status::new(Code::Cancelled, "the call was cancelled")
+    }
+}
+
+// What the layers of the service framework give, so that they can stand around any gRPC service.
+
+impl<Own: Into<Status>, Inner: Into<Status>> From<LayerError<Own, Inner>> for Status {
+    #[partial]
+    #[unconfined]
+    fn from(error: LayerError<Own, Inner>) -> Status {
+        match error {
+            LayerError::Own(own) => own.into(),
+            LayerError::Inner(inner) => inner.into(),
+        }
+    }
+}
+
+impl From<Unauthorized> for Status {
+    fn from(_error: Unauthorized) -> Status {
+        Status::new(Code::Unauthenticated, "the call isn't allowed")
+    }
+}
+
+impl From<Busy> for Status {
+    fn from(_error: Busy) -> Status {
+        Status::new(Code::ResourceExhausted, "too many calls at once")
+    }
+}
+
+impl From<TimedOut> for Status {
+    fn from(_error: TimedOut) -> Status {
+        Status::new(Code::DeadlineExceeded, "the call took too long")
+    }
+}
+
+impl From<TooLarge> for Status {
+    fn from(_error: TooLarge) -> Status {
+        Status::new(Code::ResourceExhausted, "the requests are too large")
     }
 }
 

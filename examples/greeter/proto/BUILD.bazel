@@ -1,0 +1,7 @@
+load("//codegen:defs.bzl", "rattle_proto_library")
+
+rattle_proto_library(
+    name = "greeter_proto",
+    srcs = ["greeter.proto"],
+    visibility = ["//examples/greeter:__pkg__"],
+)

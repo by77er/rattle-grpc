@@ -1,0 +1,147 @@
+//! A gRPC server that greets, on 127.0.0.1 at port 7010. Each call needs the metadata `token: secret`, and 100 calls run
+//! at once at most.
+
+#![targets("x86_64-linux")]
+
+use greeter_proto::{Greeter, Greeting, Name, serve_greeter};
+use protobuf::message::Message;
+use protobuf::service::{Replies, Requests};
+use rattle_async::net::TcpStream;
+use rattle_async::{Handle, Runtime};
+use rattle_grpc::{Call, Code, Limits, Status, answer};
+use rattle_h2::{Body, Request, Response, Server, Transport};
+use rattle_service::{
+    Authorize, AuthorizeLayer, Check, Clock, Concurrency, ConcurrencyLayer, Layer, Service, Slots, Stack,
+};
+use std::future::Future;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::println;
+use std::string::String;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+#[derive(Drop)]
+struct Greets;
+
+fn greeting(name: &Name) -> Greeting {
+    let mut greeting = Greeting::new();
+    greeting.text.push_str("Hello, ");
+    greeting.text.push_str(&name.name);
+    greeting.text.push_str("!");
+    greeting
+}
+
+impl Greeter<Call, Status> for Greets {
+    async fn greet(&self, _call: &Call, name: Name) -> Result<Greeting, Status> {
+        Ok(greeting(&name))
+    }
+
+    async fn greet_all<'a>(
+        &self,
+        _call: &'a Call,
+        mut names: Requests<'a, Call, Name>,
+        mut greetings: Replies<'a, Call, Greeting>,
+    ) -> Result<(), Status> {
+        while let Some(name) = names.next().await? {
+            greetings.send(&greeting(&name)).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Service<Arc<Call>> for Greets {
+    type Response = ();
+    type Error = Status;
+
+    fn call(&self, call: Arc<Call>) -> impl Future<Output = Result<(), Status>> + Drop + Send {
+        async move {
+            match serve_greeter(self, call.path(), &*call).await {
+                Some(result) => result,
+                None => Err(Status::new(Code::Unimplemented, "there is no such method")),
+            }
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Token;
+
+impl Check<Arc<Call>> for Token {
+    fn check(&self, call: &Arc<Call>) -> bool {
+        call.metadata().get(b"token").as_deref() == Some(b"secret")
+    }
+}
+
+type Served = Authorize<Concurrency<Greets>, Token>;
+
+fn build() -> Served {
+    Stack { inner: ConcurrencyLayer { slots: Arc::new(Slots::new(100)) }, outer: AuthorizeLayer { check: Token } }.layer(Greets)
+}
+
+#[derive(Clone, Drop)]
+struct Sleeper(Handle);
+
+impl Clock for Sleeper {
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Drop + Send {
+        self.0.sleep(duration)
+    }
+}
+
+#[derive(Drop)]
+struct Socket(TcpStream);
+
+impl Transport for Socket {
+    #[partial]
+    #[unconfined]
+    fn poll_read(&mut self, context: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<usize>> {
+        self.0.poll_read(context, buffer)
+    }
+
+    #[partial]
+    #[unconfined]
+    fn poll_write(&mut self, context: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
+        self.0.poll_write(context, bytes)
+    }
+}
+
+#[partial]
+#[unconfined]
+async fn one_call(clock: Sleeper, greeter: Arc<Served>, request: Request, body: Body, response: Response) {
+    answer(&*greeter, &clock, Limits::new(), request, body, response).await;
+}
+
+#[partial]
+#[unconfined]
+async fn talk(handle: Handle, greeter: Arc<Served>, stream: TcpStream) {
+    let mut server = Server::new(Socket(stream));
+    while let Some(Ok((request, body, response))) = server.accept().await {
+        let _task = handle.spawn(one_call(Sleeper(handle.clone()), greeter.clone(), request, body, response));
+    }
+}
+
+#[partial]
+#[unconfined]
+async fn serve(handle: Handle) -> io::Result<()> {
+    let mut listener = handle.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, 7010)))?;
+    let greeter = Arc::new(build());
+    println!("listening on 127.0.0.1:7010");
+    loop {
+        let (stream, _address) = listener.accept().await?;
+        let _task = handle.spawn(talk(handle.clone(), greeter.clone(), stream));
+    }
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    let Ok(runtime) = Runtime::new(4) else {
+        println!("can't start the runtime");
+        return;
+    };
+    let handle = runtime.handle().clone();
+    if let Ok(Err(error)) = runtime.run(serve(handle)) {
+        println!("{error}");
+    }
+}

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package greeter;
+
+message Name {
+  string name = 1;
+}
+
+message Greeting {
+  string text = 1;
+}
+
+service Greeter {
+  rpc Greet(Name) returns (Greeting);
+
+  // Greets each name as it comes.
+  rpc GreetAll(stream Name) returns (stream Greeting);
+}

@@ -63,7 +63,8 @@ fn read_head(request: &Request, limits: Limits) -> Result<(String, Duration), St
 #[unconfined]
 pub async fn answer<S, C>(service: &S, clock: &C, limits: Limits, request: Request, body: Body, response: Response)
 where
-    S: Service<Arc<Call>, Response = (), Error = Status> + Sync,
+    S: Service<Arc<Call>, Response = ()> + Sync,
+    S::Error: Into<Status>,
     C: Clock + Sync,
     requires { (call : _) → S-Service.accepts service.now call }
 {
@@ -97,10 +98,13 @@ where
 #[unconfined]
 async fn run<S>(service: &S, call: Arc<Call>) -> Result<(), Status>
 where
-    S: Service<Arc<Call>, Response = (), Error = Status> + Sync,
+    S: Service<Arc<Call>, Response = ()> + Sync,
+    S::Error: Into<Status>,
     requires { S-Service.accepts service.now call }
 {
-    service.call(call.clone()).await?;
+    if let Err(error) = service.call(call.clone()).await {
+        return Err(error.into());
+    }
     match call.flush().await {
         Ok(()) => Ok(()),
         Err(closed) => Err(Status::from(closed)),
