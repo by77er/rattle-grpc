@@ -1,0 +1,226 @@
+-- The claims about what a client is told.
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Answers use
+    Begins, Asked, Does, Done, EndsWith, FineMeansAll, HasStatus, InOrder, Life, OnlyWhatCame, SaidFine,
+    TellsInOrder, TellsTheEnd, asked, body, closed, headed, heard, is_going, messages, nothing, stopped, told, waits
+from Rattle.grpc_core.specs.Base64 use AreBytes
+from Rattle.grpc_core.specs.Framing use first_frame, frame, frames, part, size_of, whole
+from Rattle.grpc_core.types use
+    Fine, Waiting, Running, Closed, Known, Wait, Got, Status, Nothing, answer-Answer as Answer, status-Code as Code
+from RattleGenerated.Prelude use None, Some, inl, inr, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop, length, lengths, take, take-append-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl
+
+-- ---- The order
+
+known : (life : List Done) (old new : Answer) → old.phase ≡ Known → Life life old new → told life ≡ []
+unfolding Life told
+known [] old new is life = grind
+known (headed http is_grpc status ends ∷ later) old new is (next, does, life) = grind (known later next new (grind (is, does)) life)
+known (heard bytes ∷ later) old new is (next, does, life) = grind (is, does)
+known (closed code ∷ later) old new is (next, does, life) = grind (known later next new (grind (is, does)) life)
+known (stopped code ∷ later) old new is (next, does, life) = grind (known later next new (grind (is, does)) life)
+known (nothing ∷ later) old new is (next, does, life) = grind (known later next new (grind (is, does)) life)
+known (asked most Wait ∷ later) old new is (next, does, life) = grind (is, does)
+known (asked most (Got message) ∷ later) old new is (next, does, life) = grind (is, does)
+known (asked most (Status code) ∷ later) old new is (next, does, life) = grind (is, does)
+known (asked most Nothing ∷ later) old new is (next, does, life) = grind (known later next new (grind (is, does)) life)
+
+in_order : (life : List Done) (old new : Answer) → Life life old new → InOrder (told life)
+unfolding Life told InOrder
+in_order [] old new life = grind
+in_order (headed http is_grpc status ends ∷ later) old new (next, does, life) = in_order later next new life
+in_order (heard bytes ∷ later) old new (next, does, life) = in_order later next new life
+in_order (closed code ∷ later) old new (next, does, life) = in_order later next new life
+in_order (stopped code ∷ later) old new (next, does, life) = in_order later next new life
+in_order (nothing ∷ later) old new (next, does, life) = in_order later next new life
+in_order (asked most Wait ∷ later) old new (next, does, life) = in_order later next new life
+in_order (asked most (Got message) ∷ later) old new (next, does, life) = in_order later next new life
+in_order (asked most (Status code) ∷ later) old new (next, does, life) = known later next new (grind (does)) life
+in_order (asked most Nothing ∷ later) old new (next, does, life) = in_order later next new life
+
+pub tells_in_order : TellsInOrder
+tells_in_order old new life begins lives = in_order life old new lives
+
+-- ---- The end
+
+shorter : (most : ℕ) (old message new : List ℕ) → first_frame most old ≡ whole message new → length new < length old
+shorter most (a ∷ b ∷ c ∷ d ∷ e ∷ tail) message new is = grind (lengths, is)
+shorter most [] message new is = grind (is)
+shorter most (_ ∷ []) message new is = grind (is)
+shorter most (_ ∷ _ ∷ []) message new is = grind (is)
+shorter most (_ ∷ _ ∷ _ ∷ []) message new is = grind (is)
+shorter most (_ ∷ _ ∷ _ ∷ _ ∷ []) message new is = grind (is)
+
+pub tells_the_end : TellsTheEnd
+unfolding Life told Asked HasStatus
+tells_the_end old new [] over isnt life only few = grind (few)
+tells_the_end old new (asked most Wait ∷ later) over isnt (next, does, life) only few = grind (does, over)
+tells_the_end old new (asked most (Got message) ∷ later) over isnt (next, does, life) only few =
+    tells_the_end next new later (grind (does, over)) (grind (does, isnt)) life only
+      (grind (shorter most (waits old) message (waits next) does.2, few))
+tells_the_end old new (asked most (Status code) ∷ later) over isnt (next, does, life) only few = grind
+tells_the_end old new (asked most Nothing ∷ later) over isnt (next, does, life) only few = grind (does, isnt)
+tells_the_end old new (headed _ _ _ _ ∷ later) over isnt life only few = grind (only)
+tells_the_end old new (heard _ ∷ later) over isnt life only few = grind (only)
+tells_the_end old new (closed _ ∷ later) over isnt life only few = grind (only)
+tells_the_end old new (stopped _ ∷ later) over isnt life only few = grind (only)
+tells_the_end old new (nothing ∷ later) over isnt life only few = grind (only)
+
+-- ---- Whole messages
+
+four : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → let size = a * 16777216 + b * 65536 + c * 256 + d in
+    (size / 16777216 ≡ a) × (size / 65536 % 256 ≡ b) × (size / 256 % 256 ≡ c) × (size % 256 ≡ d)
+four a b c d one two three last =
+    (omega (one, two, three, last), omega (one, two, three, last), omega (one, two, three, last), omega (one, two, three, last))
+
+-- A message that was taken stood in front, with its prefix.
+pub was_framed : (most : ℕ) (old message new : List ℕ) → AreBytes old → first_frame most old ≡ whole message new
+    → old ≡ frame message ++ new
+unfolding AreBytes
+was_framed most (a ∷ b ∷ c ∷ d ∷ e ∷ tail) message new (_, (two, (three, (four_, (five, _))))) is =
+    let size = b * 16777216 + c * 65536 + d * 256 + e in
+    grind (lengths, is, four b c d e two three four_ five, take-append-drop size tail)
+was_framed most [] message new are is = grind (is)
+was_framed most (_ ∷ []) message new are is = grind (is)
+was_framed most (_ ∷ _ ∷ []) message new are is = grind (is)
+was_framed most (_ ∷ _ ∷ _ ∷ []) message new are is = grind (is)
+was_framed most (_ ∷ _ ∷ _ ∷ _ ∷ []) message new are is = grind (is)
+
+pub first_are : (xs ys : List ℕ) → AreBytes (xs ++ ys) → AreBytes xs
+unfolding AreBytes
+first_are [] ys are = grind
+first_are (x ∷ xs) ys are = (are.0, first_are xs ys are.1)
+
+pub last_are : (xs ys : List ℕ) → AreBytes (xs ++ ys) → AreBytes ys
+unfolding AreBytes
+last_are [] ys are = are
+last_are (x ∷ xs) ys are = last_are xs ys are.1
+
+-- A call that is over has no messages when no bytes are left.
+silent : (life : List Done) (old new : Answer) → is_going old.phase ≡ false → waits old ≡ [] → Life life old new
+    → messages (told life) ≡ []
+unfolding Life told messages
+silent [] old new over none life = grind
+silent (headed _ _ _ _ ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does, over)) (grind (does, none)) life
+silent (heard bytes ∷ later) old new over none (next, does, life) = grind (does, over)
+silent (closed code ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does, over)) (grind (does, none)) life
+silent (stopped code ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does, over)) (grind (does, none, over)) life
+silent (nothing ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does, over)) (grind (does, none)) life
+silent (asked most Wait ∷ later) old new over none (next, does, life) = grind (does, over)
+silent (asked most Nothing ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does, over)) (grind (does, none)) life
+silent (asked most (Got message) ∷ later) old new over none (next, does, life) = grind (does, none)
+silent (asked most (Status code) ∷ later) old new over none (next, does, life) =
+    silent later next new (grind (does)) (grind (does)) life
+
+-- And it takes no more bytes.
+no_more : (life : List Done) (old new : Answer) → is_going old.phase ≡ false → Life life old new → body life ≡ []
+unfolding Life body
+no_more [] old new over life = grind
+no_more (headed _ _ _ _ ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (heard bytes ∷ later) old new over (next, does, life) = grind (does, over)
+no_more (closed code ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (stopped code ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (nothing ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (asked most Wait ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (asked most Nothing ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (asked most (Got message) ∷ later) old new over (next, does, life) = no_more later next new (grind (does, over)) life
+no_more (asked most (Status code) ∷ later) old new over (next, does, life) = no_more later next new (grind (does)) life
+
+abbrev Came : List Done → Answer → Type 0
+Came life old = (rest : List ℕ) × (waits old ++ body life ≡ frames (messages (told life)) ++ rest)
+
+taken : (most : ℕ) (message : List ℕ) (old next : Answer) (after : List ℕ) → AreBytes (waits old ++ after)
+    → first_frame most (waits old) ≡ whole message (waits next)
+    → (waits old ++ after ≡ frame message ++ (waits next ++ after)) × AreBytes (waits next ++ after)
+taken most message old next after are is =
+    let split : waits old ++ after ≡ frame message ++ (waits next ++ after) =
+        grind only (was_framed most (waits old) message (waits next) (first_are (waits old) after are) is, append_assoc) in
+    (split, last_are (frame message) (waits next ++ after) (grind only (split, are)))
+
+came : (life : List Done) (old new : Answer) → AreBytes (waits old ++ body life) → Life life old new → Came life old
+unfolding Life told body messages frames
+came [] old new are life = (waits old, grind (append-nil))
+came (headed http is_grpc status ends ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does)) life in (rest, grind (is, does))
+came (heard bytes ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does, append_assoc)) life in (rest, grind (is, does, append_assoc))
+came (closed code ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does)) life in (rest, grind (is, does))
+came (stopped code ∷ later) old new are (next, does, life) = by_phase (is_going old.phase) refl (λ still. came later next new still life)
+  where
+    by_phase : (going : Bool) → is_going old.phase ≡ going → (AreBytes (waits next ++ body later) → Came later next)
+        → Came (stopped code ∷ later) old
+    by_phase false over goes = let (rest, same) = goes (grind (are, does, over)) in (rest, grind (same, does, over))
+    by_phase true over goes =
+        (waits old ++ body later, grind (silent later next new (grind (does, over)) (grind (does, over)) life))
+came (nothing ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does)) life in (rest, grind (is, does))
+came (asked most Wait ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does)) life in (rest, grind (is, does))
+came (asked most Nothing ∷ later) old new are (next, does, life) =
+    let (rest, is) = came later next new (grind (are, does)) life in (rest, grind (is, does))
+came (asked most (Status code) ∷ later) old new are (next, does, life) =
+    (waits old ++ body later, grind (known later next new does.1 life))
+came (asked most (Got message) ∷ later) old new are (next, does, life) =
+    let (split, still) = taken most message old next (body later) are does.2 in
+    let (rest, is) = came later next new still life in (rest, grind only (is, split, append_assoc))
+
+pub only_what_came : OnlyWhatCame
+only_what_came old new life begins are lives =
+    let (rest, is) = came life old new (grind (are, begins)) lives in (rest, grind (is, begins))
+
+-- ---- When all went well
+
+abbrev Fits : List Done → Answer → Type 0
+Fits life old = (old.phase ≡ Closed Fine) ⊎ (is_going old.phase ≡ true) × SaidFine life
+
+abbrev Fared : List Done → Answer → Type 0
+Fared life old = Fits life old × (waits old ++ body life ≡ frames (messages (told life)))
+
+fared : (life : List Done) (old new : Answer) → AreBytes (waits old ++ body life) → Life life old new
+    → EndsWith Fine (told life) → Fared life old
+unfolding Life told body messages frames SaidFine EndsWith
+fared [] old new are life ends = grind (ends)
+fared (headed http is_grpc status ends_ ∷ later) old new are (next, does, life) ends =
+    let (why, is) = fared later next new (grind (are, does)) life ends in (grind (why, does), grind (is, does))
+fared (heard bytes ∷ later) old new are (next, does, life) ends =
+    let (why, is) = fared later next new (grind (are, does, append_assoc)) life ends in
+    (grind (why, does), grind (is, does, append_assoc))
+fared (closed code ∷ later) old new are (next, does, life) ends =
+    let (why, is) = fared later next new (grind (are, does)) life ends in (grind (why, does), grind (is, does))
+fared (stopped code ∷ later) old new are (next, does, life) ends =
+    by_phase (is_going old.phase) refl (λ still. fared later next new still life ends)
+  where
+    by_phase : (going : Bool) → is_going old.phase ≡ going → (AreBytes (waits next ++ body later) → Fared later next)
+        → Fared (stopped code ∷ later) old
+    by_phase false over goes =
+        let (why, is) = goes (grind (are, does, over)) in (grind (why, does, over), grind (is, does, over))
+    by_phase true over goes =
+        let still : AreBytes (waits next ++ body later) = grind (last_are (waits old) (body later) are, does, over) in
+        absurd (grind (does, over, (goes still).0))
+fared (nothing ∷ later) old new are (next, does, life) ends =
+    let (why, is) = fared later next new (grind (are, does)) life ends in (grind (why, does), grind (is, does))
+fared (asked most Wait ∷ later) old new are (next, does, life) ends =
+    let (why, is) = fared later next new (grind (are, does)) life ends in (grind (why, does), grind (is, does))
+fared (asked most Nothing ∷ later) old new are (next, does, life) ends =
+    grind (known later next new (grind (does)) life, ends)
+fared (asked most (Status code) ∷ later) old new are (next, does, life) ends =
+    let quiet = known later next new does.1 life in
+    let fine : code ≡ Fine = grind (ends, quiet) in
+    (inl (grind (does, fine)), grind (quiet, does, fine, no_more later next new (grind (does)) life))
+fared (asked most (Got message) ∷ later) old new are (next, does, life) ends =
+    let (split, still) = taken most message old next (body later) are does.2 in
+    let (why, is) = fared later next new still life (grind (ends)) in
+    (grind (why, does), grind only (is, split, append_assoc))
+
+pub fine_means_all : FineMeansAll
+fine_means_all old new life begins are lives ends =
+    let (why, is) = fared life old new (grind (are, begins)) lives ends in (grind (why, begins), grind (is, begins))

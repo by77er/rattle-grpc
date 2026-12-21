@@ -1,0 +1,179 @@
+-- What a client is told of its call, whatever the server does.
+from Rattle.grpc_core.specs.Base64 use AreBytes
+from Rattle.grpc_core.specs.Framing use first_frame, flagged, frames, part, too_long, whole
+from Rattle.grpc_core.types use
+    Fine, Unknown, Internal, Unauthenticated, PermissionDenied, Unimplemented, Unavailable, Cancelled, ResourceExhausted,
+    Waiting, Running, Closed, Known, Wait, Got, Status, Nothing, answer-Answer as Answer, answer-Phase as Phase, answer-Told as Told, status-Code as Code
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, ⊤
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- gRPC's table for answers that aren't gRPC's.
+abbrev pub http_code : ℕ → Code
+http_code status =
+    cond (eqb status 400) Internal (cond (eqb status 401) Unauthenticated (cond (eqb status 403) PermissionDenied
+      (cond (eqb status 404) Unimplemented (cond (eqb status 429) Unavailable (cond (eqb status 502) Unavailable
+        (cond (eqb status 503) Unavailable (cond (eqb status 504) Unavailable Unknown)))))))
+
+-- gRPC's table for HTTP/2's error codes.
+abbrev pub reset_code : ℕ → Code
+reset_code error =
+    cond (eqb error 7) Unavailable (cond (eqb error 8) Cancelled (cond (eqb error 11) ResourceExhausted
+      (cond (eqb error 12) PermissionDenied Internal)))
+
+-- The bytes that came and weren't taken.
+abbrev pub waits : Answer → List ℕ
+waits it = drop it.incoming.used it.incoming.kept
+
+abbrev pub is_going : Phase → Bool
+is_going Waiting = true
+is_going Running = true
+is_going _ = false
+
+abbrev pub or_else : Option Code → Code → Code
+or_else (Some code) _ = code
+or_else None other = other
+
+abbrev pub Same : (old new : Answer) → Type 0
+Same old new = (new.phase ≡ old.phase) × (waits new ≡ waits old)
+
+abbrev pub Begins : Answer → Type 0
+Begins it = (it.phase ≡ Waiting) × (waits it ≡ [])
+
+-- ---- What each method does
+
+-- How a call goes on after the head.
+abbrev pub after_head : (http : ℕ) → (is_grpc : Bool) → Option Code → (ends : Bool) → Phase
+after_head http _ status true = Closed (or_else status (http_code http))
+after_head http true _ false = cond (eqb http 200) Running (Closed (http_code http))
+after_head http false _ false = Closed (http_code http)
+
+abbrev pub Heads : (http : ℕ) → (is_grpc : Bool) → Option Code → (ends : Bool) → (old new : Answer) → Type 0
+Heads http is_grpc status ends old new =
+    (waits new ≡ waits old) × (old.phase ≡ Waiting → new.phase ≡ after_head http is_grpc status ends)
+    × ((old.phase ≡ Waiting → ⊥) → new.phase ≡ old.phase)
+
+abbrev pub Hears : Bool → (bytes : List ℕ) → (old new : Answer) → Type 0
+Hears true bytes old new = (old.phase ≡ Running) × (new.phase ≡ Running) × (waits new ≡ waits old ++ bytes)
+Hears false bytes old new = (old.phase ≡ Running → ⊥) × Same old new
+
+-- The first end counts, and later ones don't.
+abbrev pub Closes : Code → (old new : Answer) → Type 0
+Closes code old new = (waits new ≡ waits old) × (new.phase ≡ cond (is_going old.phase) (Closed code) old.phase)
+
+abbrev pub Stops : Code → (old new : Answer) → Type 0
+Stops code old new =
+    (new.phase ≡ cond (is_going old.phase) (Closed code) old.phase)
+    × (waits new ≡ cond (is_going old.phase) [] (waits old))
+
+-- Why the program gets this status: the call had ended so and nothing is left, or what came can't be read.
+abbrev pub Because : (most : ℕ) → Code → Answer → Type 0
+Because most code old =
+    (old.phase ≡ Closed code) × (first_frame most (waits old) ≡ part) × (code ≡ Fine → waits old ≡ [])
+    ⊎ (code ≡ Internal) × (old.phase ≡ Closed Fine) × (first_frame most (waits old) ≡ part) × (waits old ≡ [] → ⊥)
+    ⊎ (code ≡ Internal) × ((flag : ℕ) × (first_frame most (waits old) ≡ flagged flag))
+    ⊎ (code ≡ ResourceExhausted) × ((size : ℕ) × (first_frame most (waits old) ≡ too_long size))
+
+abbrev pub Asks : (most : ℕ) → Told → (old new : Answer) → Type 0
+Asks most Wait old new = Same old new × (is_going old.phase ≡ true) × (first_frame most (waits old) ≡ part)
+Asks most (Got message) old new =
+    (old.phase ≡ Known → ⊥) × (new.phase ≡ old.phase) × (first_frame most (waits old) ≡ whole message (waits new))
+Asks most (Status code) old new =
+    (old.phase ≡ Known → ⊥) × (new.phase ≡ Known) × (waits new ≡ []) × Because most code old
+Asks most Nothing old new = (old.phase ≡ Known) × Same old new
+
+-- ---- A whole life
+
+pub data Done : Type 0 where
+  headed : (http : ℕ) → (is_grpc : Bool) → Option Code → (ends : Bool) → Done
+  heard : (bytes : List ℕ) → Done
+  closed : Code → Done
+  stopped : Code → Done
+  asked : (most : ℕ) → Told → Done
+  -- Bytes that were refused.
+  nothing : Done
+
+abbrev pub Does : Done → (old new : Answer) → Type 0
+Does (headed http is_grpc status ends) old new = Heads http is_grpc status ends old new
+Does (heard bytes) old new = Hears true bytes old new
+Does (closed code) old new = Closes code old new
+Does (stopped code) old new = (code ≡ Fine → ⊥) × Stops code old new
+Does (asked most told) old new = Asks most told old new
+Does nothing old new = Same old new
+
+unfoldable pub Life : List Done → (old new : Answer) → Type 0
+Life [] old new = new ≡ old
+Life (done ∷ later) old new = (next : Answer) × Does done old next × Life later next new
+
+-- What the program was told, but for `Wait` and `Nothing`, which say nothing.
+unfoldable pub told : List Done → List Told
+told [] = []
+told (asked _ (Got message) ∷ later) = Got message ∷ told later
+told (asked _ (Status code) ∷ later) = Status code ∷ told later
+told (_ ∷ later) = told later
+
+unfoldable pub messages : List Told → List (List ℕ)
+messages [] = []
+messages (Got message ∷ later) = message ∷ messages later
+messages (_ ∷ later) = messages later
+
+-- The bytes that came.
+unfoldable pub body : List Done → List ℕ
+body [] = []
+body (heard bytes ∷ later) = bytes ++ body later
+body (_ ∷ later) = body later
+
+-- Messages, and then one status at most, with nothing after it.
+unfoldable pub InOrder : List Told → Type 0
+InOrder [] = ⊤
+InOrder (Got _ ∷ later) = InOrder later
+InOrder (Status _ ∷ later) = later ≡ []
+InOrder _ = ⊥
+
+unfoldable pub EndsWith : Code → List Told → Type 0
+EndsWith _ [] = ⊥
+EndsWith code (first ∷ later) = (first ≡ Status code) × (later ≡ []) ⊎ EndsWith code later
+
+unfoldable pub HasStatus : List Told → Type 0
+HasStatus [] = ⊥
+HasStatus (Status _ ∷ later) = ⊤
+HasStatus (_ ∷ later) = HasStatus later
+
+-- Only questions, and how many.
+unfoldable pub Asked : List Done → Type 0
+Asked [] = ⊤
+Asked (asked _ _ ∷ later) = Asked later
+Asked _ = ⊥
+
+-- Whether the end of the stream, as it came, said that all went well.
+abbrev pub SaysFine : Done → Type 0
+SaysFine (headed _ _ status ends) = (status ≡ Some Fine) × (ends ≡ true)
+SaysFine (closed code) = code ≡ Fine
+SaysFine _ = ⊥
+
+unfoldable pub SaidFine : List Done → Type 0
+SaidFine [] = ⊥
+SaidFine (done ∷ later) = SaysFine done ⊎ SaidFine later
+
+-- ---- The claims, for whatever comes, in whatever order
+
+-- The program is told messages, and then one status at most, with nothing after it.
+abbrev pub TellsInOrder : Type 0
+TellsInOrder = (old new : Answer) (life : List Done) → Begins old → Life life old new → InOrder (told life)
+
+-- Once the call is over, asking often enough gives a status: once more than there are bytes left is enough.
+abbrev pub TellsTheEnd : Type 0
+TellsTheEnd = (old new : Answer) (life : List Done) → is_going old.phase ≡ false → (old.phase ≡ Known → ⊥)
+    → Life life old new → Asked life → length (waits old) < length life → HasStatus (told life)
+
+-- If the program is told that all went well, then the stream's end said so, and the messages are all that came, whole and in order.
+abbrev pub FineMeansAll : Type 0
+FineMeansAll = (old new : Answer) (life : List Done) → Begins old → AreBytes (body life) → Life life old new → EndsWith Fine (told life)
+    → SaidFine life × (body life ≡ frames (messages (told life)))
+
+-- Whatever happens, the messages that were told are the first that came.
+abbrev pub OnlyWhatCame : Type 0
+OnlyWhatCame = (old new : Answer) (life : List Done) → Begins old → AreBytes (body life) → Life life old new
+    → (rest : List ℕ) × (body life ≡ frames (messages (told life)) ++ rest)

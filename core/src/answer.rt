@@ -1,0 +1,164 @@
+//! What a client gets for its call: whole messages, and then one status.
+
+ghost { from Rattle.grpc_core.specs.Answers use Asks, Closes, Hears, Heads, Begins, Stops, http_code, is_going, or_else, reset_code };
+ghost { from Rattle.grpc_core.types use Fine, Unknown };
+
+use crate::incoming::{Incoming, Next};
+use crate::status::Code;
+use std::vec::Vec;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    /// The server has sent nothing.
+    Waiting,
+    /// The head of the response came. Messages can follow.
+    Running,
+    /// It is known how the call ends. The program hasn't been told.
+    Closed(Code),
+    /// The program was told.
+    Known,
+}
+
+/// What the program is told.
+#[derive(Drop)]
+pub enum Told {
+    /// There is nothing yet.
+    Wait,
+    Got(Vec<u8>),
+    /// The call is over. This is told once, after the messages.
+    Status(Code),
+    /// It was told before.
+    Nothing,
+}
+
+/// The code for a response that isn't gRPC's, or that has no `grpc-status`.
+pub fn of_http(status: u32) -> Code
+    ensures { result ≡ http_code status }
+{
+    match status {
+        400 => Code::Internal,
+        401 => Code::Unauthenticated,
+        403 => Code::PermissionDenied,
+        404 => Code::Unimplemented,
+        429 | 502 | 503 | 504 => Code::Unavailable,
+        _ => Code::Unknown,
+    }
+}
+
+/// The code for a stream that the server reset, from HTTP/2's error code.
+pub fn of_reset(error: u32) -> Code
+    ensures { result ≡ reset_code error }
+{
+    match error {
+        7 => Code::Unavailable,
+        8 => Code::Cancelled,
+        11 => Code::ResourceExhausted,
+        12 => Code::PermissionDenied,
+        _ => Code::Internal,
+    }
+}
+
+/// One call's answer. The first thing that ends the call decides its status.
+#[derive(Drop)]
+pub struct Answer {
+    phase: Phase,
+    incoming: Incoming,
+}
+
+impl Answer {
+    pub fn new() -> Answer
+        ensures { Begins result }
+    {
+        Answer { phase: Phase::Waiting, incoming: Incoming::new() }
+    }
+
+    /// The head of the response came. `status` is its `grpc-status`, and `ends` says that nothing follows.
+    pub fn head(&mut self, http_status: u32, is_grpc: bool, status: Option<Code>, ends: bool)
+        ensures { Heads http_status is_grpc status ends self.old self.new }
+    {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+        self.phase = if ends {
+            match status {
+                Some(code) => Phase::Closed(code),
+                None => Phase::Closed(of_http(http_status)),
+            }
+        } else if http_status == 200 && is_grpc {
+            Phase::Running
+        } else {
+            Phase::Closed(of_http(http_status))
+        };
+    }
+
+    /// Bytes of the body came. They are refused before the head, and once it is known how the call ends.
+    pub fn push(&mut self, bytes: &[u8]) -> bool
+        ensures { Hears result bytes.now self.old self.new }
+    {
+        if self.phase != Phase::Running {
+            return false;
+        }
+        self.incoming.push(bytes);
+        true
+    }
+
+    /// The response ended, with this `grpc-status` in its trailers, or with none.
+    pub fn end(&mut self, status: Option<Code>)
+        ensures { Closes (or_else status Unknown) self.old self.new }
+    {
+        self.close(match status {
+            Some(code) => code,
+            None => Code::Unknown,
+        });
+    }
+
+    /// The server reset the stream, or the connection broke off. Messages that came whole are still told.
+    pub fn close(&mut self, code: Code)
+        ensures { Closes code self.old self.new }
+    {
+        if self.phase == Phase::Waiting || self.phase == Phase::Running {
+            self.phase = Phase::Closed(code);
+        }
+    }
+
+    /// The client stops the call itself, since it was cancelled or its time is up. Messages that wait are dropped, unless
+    /// the server had ended the call.
+    pub fn stop(&mut self, code: Code)
+        requires { code ≡ Fine → ⊥ }
+        ensures { Stops code self.old self.new }
+    {
+        if self.phase == Phase::Waiting || self.phase == Phase::Running {
+            self.phase = Phase::Closed(code);
+            self.incoming = Incoming::new();
+        }
+    }
+
+    /// Whether anything that still comes can change what is told.
+    pub fn is_open(&self) -> bool
+        ensures { (result ≡ true → is_going self.now.phase ≡ true) × (result ≡ false → is_going self.now.phase ≡ false) }
+    {
+        self.phase == Phase::Waiting || self.phase == Phase::Running
+    }
+
+    /// The next message, or how the call ended. A message may have up to `most` bytes.
+    pub fn next(&mut self, most: u32) -> Told
+        ensures { Asks most result self.old self.new }
+    {
+        if self.phase == Phase::Known {
+            return Told::Nothing;
+        }
+        let code = match self.incoming.take(most) {
+            Next::Message(message) => return Told::Got(message),
+            Next::Flagged(_) => Code::Internal,
+            Next::TooLong(_) => Code::ResourceExhausted,
+            Next::More => match self.phase {
+                Phase::Closed(Code::Fine) if !self.incoming.is_empty() => Code::Internal,
+                Phase::Closed(code) => code,
+                _ => return Told::Wait,
+            },
+        };
+        self.phase = Phase::Known;
+        self.incoming = Incoming::new();
+        Told::Status(code)
+    }
+}
