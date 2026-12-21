@@ -13,14 +13,16 @@ local_path_override(
 # What the gRPC server is made of. The Protobuf crates don't need these.
 # Only the examples and tests use this runtime.
 bazel_dep(name = "rattle_async", dev_dependency = True)
-local_path_override(
+git_override(
     module_name = "rattle_async",
-    path = "../rattle-async",
+    remote = "https://github.com/by77er/rattle-async.git",
+    commit = "a91e79102e41bffc6fee86b86f174dd1dff606d7",
 )
 bazel_dep(name = "rattle_h2")
-local_path_override(
+git_override(
     module_name = "rattle_h2",
-    path = "../rattle-h2",
+    remote = "https://github.com/by77er/rattle-h2.git",
+    commit = "5eb9d37db6c57d9712a8390b77072539fb98e060",
 )
 bazel_dep(name = "rattle_transport")
 local_path_override(
