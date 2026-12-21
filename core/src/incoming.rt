@@ -1,0 +1,82 @@
+//! The messages in a request's body, however its bytes are split.
+
+ghost { from Rattle.grpc_core.specs.Framing use IsNext, first_frame };
+ghost { from native.List use drop, length };
+
+use std::vec::Vec;
+
+/// The bytes before each message: whether it is compressed, and how long it is.
+pub const PREFIX: usize = 5;
+
+/// What the bytes so far begin with.
+#[derive(Drop)]
+pub enum Next {
+    /// Not a whole message. If the body is over, it was cut off unless `is_empty`.
+    More,
+    Message(Vec<u8>),
+    /// The prefix says that the message is compressed, or it has a flag that there isn't.
+    Flagged(u8),
+    /// The message has more bytes than it may. This is known before they come.
+    TooLong(u32),
+}
+
+/// The bytes that have come and weren't taken yet.
+#[derive(Drop)]
+pub struct Incoming {
+    kept: Vec<u8>,
+    used: usize,
+    ghost within: { used ≤ length kept },
+}
+
+impl Incoming {
+    pub fn new() -> Incoming
+        ensures { drop result.used result.kept ≡ [] }
+    {
+        Incoming { kept: Vec::new(), used: 0 }
+    }
+
+    /// Adds bytes that came.
+    pub fn push(&mut self, bytes: &[u8])
+        ensures { drop self.new.used self.new.kept ≡ drop self.old.used self.old.kept ++ bytes.now }
+    {
+        if self.used > 0 {
+            self.kept = self.kept[self.used..].to_vec();
+            self.used = 0;
+        }
+        self.kept.extend_from_slice(bytes);
+    }
+
+    /// Whether every byte has been taken.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (drop self.now.used self.now.kept)) 0 }
+    {
+        self.used == self.kept.len()
+    }
+
+    /// Takes the next message, if it has come whole. A message may have up to `most` bytes.
+    pub fn take(&mut self, most: u32) -> Next
+        ensures {
+            IsNext (first_frame most (drop self.old.used self.old.kept)) result (drop self.new.used self.new.kept)
+                (drop self.old.used self.old.kept)
+        }
+    {
+        let bytes = &self.kept[self.used..];
+        if bytes.len() < PREFIX {
+            return Next::More;
+        }
+        if bytes[0] != 0 {
+            return Next::Flagged(bytes[0]);
+        }
+        let size = u32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+        if size > most {
+            return Next::TooLong(size);
+        }
+        let end = PREFIX + size as usize;
+        if bytes.len() < end {
+            return Next::More;
+        }
+        let message = bytes[PREFIX..end].to_vec();
+        self.used += end;
+        Next::Message(message)
+    }
+}

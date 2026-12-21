@@ -15,7 +15,6 @@ rattle_proto_library(
         "type",
         "wrappers",
     ]],
-    proved = False,
     strip_import_prefix = "include",
     visibility = ["//visibility:public"],
 )

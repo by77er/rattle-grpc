@@ -1,0 +1,120 @@
+//! What a response sends, and in which order: its head, whole messages, and one status at the end.
+
+ghost { from Rattle.grpc_core.specs.Replies use Adds, Finishes, Opens, Sends, left };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    /// Nothing was sent.
+    Fresh,
+    /// The head was sent.
+    Open,
+    /// The status was sent, or the stream was cut.
+    Over,
+}
+
+/// How to end a response.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum End {
+    /// By fields that are the head and have the status too. There is no body.
+    Alone,
+    /// By trailers with the status.
+    After,
+    /// By a reset, since a message was sent only in part, or since one that the handler had sent would be lost
+    /// though the status says that all went well.
+    Cut,
+    /// It had ended before.
+    Already,
+}
+
+/// It holds one message at most, until all of it has been sent.
+#[derive(Drop)]
+pub struct Outgoing {
+    phase: Phase,
+    bytes: Vec<u8>,
+    sent: usize,
+    ghost within: { sent ≤ length bytes },
+    ghost sends_after_head: { (phase ≡ Fresh) → sent ≡ 0 },
+}
+
+impl Outgoing {
+    pub fn new() -> Outgoing
+        ensures { (result.phase ≡ Fresh) × (result.bytes ≡ []) }
+    {
+        Outgoing { phase: Phase::Fresh, bytes: Vec::new(), sent: 0 }
+    }
+
+    /// Whether the head has to be sent now, before anything else.
+    pub fn open(&mut self) -> bool
+        ensures { Opens result self.old self.new }
+    {
+        if self.phase == Phase::Fresh {
+            self.phase = Phase::Open;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_over(&self) -> bool
+        ensures { (result ≡ true → self.now.phase ≡ Over) × (result ≡ false → self.now.phase ≡ Over → ⊥) }
+    {
+        self.phase == Phase::Over
+    }
+
+    /// Puts a message behind what was sent. It is refused while a part of the last one is left, after the end, and if
+    /// its length doesn't fit in four bytes.
+    pub fn add(&mut self, message: &[u8]) -> bool
+        ensures { Adds result message.now self.old self.new }
+    {
+        if self.phase == Phase::Over || self.sent < self.bytes.len() || message.len() > 0xffff_ffff {
+            return false;
+        }
+        let size = (message.len() as u32).to_be_bytes();
+        let mut bytes = Vec::with_capacity(message.len() + 5);
+        bytes.push(0);
+        bytes.push(size[0]);
+        bytes.push(size[1]);
+        bytes.push(size[2]);
+        bytes.push(size[3]);
+        bytes.extend_from_slice(message);
+        self.bytes = bytes;
+        self.sent = 0;
+        true
+    }
+
+    /// The bytes that are to be sent next, once the head was.
+    pub fn rest(&self) -> &[u8]
+        ensures { result.now ≡ left self.now }
+    {
+        &self.bytes[self.sent..]
+    }
+
+    /// The first `count` of these bytes were sent.
+    pub fn sent(&mut self, count: usize)
+        requires { (count ≤ length (left self.old)) × (self.old.phase ≡ Open) }
+        ensures { Sends count self.old self.new }
+    {
+        self.sent += count;
+    }
+
+    /// Ends the response, and says how. `is_fine` is whether the status says that all went well.
+    pub fn finish(&mut self, is_fine: bool) -> End
+        ensures { Finishes is_fine result self.old self.new }
+    {
+        let all = self.sent == self.bytes.len();
+        let end = match self.phase {
+            Phase::Over => End::Already,
+            _ if is_fine && !all => End::Cut,
+            Phase::Fresh => End::Alone,
+            Phase::Open if all || self.sent == 0 => End::After,
+            Phase::Open => End::Cut,
+        };
+        self.phase = Phase::Over;
+        self.bytes = Vec::new();
+        self.sent = 0;
+        end
+    }
+}

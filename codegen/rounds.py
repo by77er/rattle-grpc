@@ -1,6 +1,6 @@
 """Writes the theorems of a library: that each message comes back from its bytes just as it was."""
 
-from antt import Specs, in_order
+from antt import Specs, in_order, with_types
 
 HEAD = """-- Made from .proto files by rattle_proto_library. Don't edit it.
 -- That each message comes back from its bytes just as it was, if it fits: sizes are under 2^64, messages nest up to `depth`
@@ -355,7 +355,7 @@ class Rounds:
                 sucs.append(f"ap (λ {inside}. specs.{name}-with {nested_suc} (suc depth)) (nested-suc specs.{ring[at].name}-step depth)")
             between = "\n    ∙ "
             out += (
-                f"\n{name}-step-is : (depth : ℕ) → specs.{name}-step depth ≡ specs.{name}-with {steps} depth\n"
+                f"\npub {name}-step-is : (depth : ℕ) → specs.{name}-step depth ≡ specs.{name}-with {steps} depth\n"
                 f"{name}-step-is zero = {between.join(zeros)}\n{name}-step-is (suc depth) = {between.join(sucs)}\n"
             )
 
@@ -433,4 +433,4 @@ pub {name}-again : (depth : ℕ) (it : types.{name}) → {name}-Fits depth it
                 ring = [it for it in library.own if it is message or it in message.ring]
                 done.update(ring)
                 out.append(self.ring(ring) if message.ring else self.message(message))
-        return "".join(out).replace("\\\n", "\n")
+        return with_types(library, "".join(out))

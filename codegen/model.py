@@ -127,9 +127,8 @@ class Library:
             for message in file.message_type:
                 self._declare(message, scope, "", its_crate)
         for proto, message in self.messages.items():
-            if message.crate == crate:
-                self._fill(message, self.raw[proto])
-                self.own.append(message)
+            self._fill(message, self.raw[proto])
+        self.own = [message for message in self.messages.values() if message.crate == crate]
         self._find_rings()
         for file in request.proto_file:
             if file.name in mine:
@@ -141,6 +140,12 @@ class Library:
         twice = {name for name in names if names.count(name) > 1}
         if twice:
             raise Unsupported(f"several types would be named {', '.join(sorted(twice))}: put them in libraries of their own")
+
+    def hidden(self, crate):
+        """The messages of a crate that have the name of a oneof's field in it. The logic then has the type as `NAME-Type`."""
+        its = [message for message in self.messages.values() if message.crate == crate]
+        cases = {it.name for message in its for field in message.fields if field.shape == "oneof" for it in field.members}
+        return [message.name for message in its if message.name in cases]
 
     def _enum(self, enum, name, crate):
         if crate == self.crate:
@@ -199,8 +204,8 @@ class Library:
                     todo += message.reaches
             return seen
 
-        all_reached = {message: reached(message) for message in self.own}
-        for message in self.own:
+        all_reached = {message: reached(message) for message in self.messages.values()}
+        for message in self.messages.values():
             message.ring = {it for it in all_reached[message] if message in all_reached.get(it, ())}
             for field in message.scalars():
                 field.boxed = field.shape in ("maybe", "member") and field.item.message in message.ring

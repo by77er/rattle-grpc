@@ -12,6 +12,9 @@ message Point {
   Color color = 6;
 }
 
+// The field `path` of Shape is a variant of this name.
+message Path { Shape shape = 1; }
+
 message Shape {
   message Style { double width = 1; bytes data = 2; }
   repeated Point points = 1;

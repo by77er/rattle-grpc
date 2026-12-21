@@ -1,6 +1,6 @@
 """Writes the proofs of a library."""
 
-from antt import Specs
+from antt import Specs, with_types
 
 
 class Proofs:
@@ -48,5 +48,9 @@ from RattleIeee.Float use Float
 from std.List use List, [], ◌∷◌
 from std.Path use refl
 """
+        rings = [message for message in self.library.own if message.ring]
+        if rings:
+            head += f"use Rattle.{self.library.crate}.specs.Rounds as rounds\n"
+            names += [f"rounds.{message.name}-step-is" for message in rings]
         rules = ["with_elements", "append_assoc", "append-nil"] + names
-        return head + "".join(lemmas) + f"\npub ruleset default_tactic = ({', '.join(rules)})\n"
+        return with_types(self.library, head + "".join(lemmas)) + f"\npub ruleset default_tactic = ({', '.join(rules)})\n"

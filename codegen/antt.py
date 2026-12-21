@@ -1,5 +1,7 @@
 """Writes the specs of a library: what each message writes, and what a field makes of it."""
 
+import re
+
 HEAD = """-- Made from .proto files by rattle_proto_library. Don't edit it.
 from Prim.Native.Nat use suc, zero
 from Rattle.protobuf.specs.Fields use Field, Item, Value
@@ -95,7 +97,7 @@ class Specs:
             ring = [it for it in library.own if it is message or it in message.ring]
             done.update(ring)
             out.append(self.ring_text(ring) if message.ring else self.message_text(message))
-        return "".join(out)
+        return with_types(library, "".join(out))
 
     def oneof_text(self, field):
         lines = "\n".join(
@@ -364,6 +366,15 @@ abbrev pub {name}-with : {types}(depth : ℕ) → types.{name} → Field → Opt
                 )
                 count += 1
         return "".join(lines) + f"    Some {kept}{')' * count}"
+
+
+def with_types(library, text):
+    """The text with the right names of types that share theirs with a variant."""
+    crates = {library.crate: "types"} | {it.crate: f"{it.crate}-types" for own in library.own for it in own.reaches if it.crate != library.crate}
+    for crate, module in crates.items():
+        for name in library.hidden(crate):
+            text = re.sub(rf"(?<![\w-]){module}\.{name}(?=[\s).]|$)", f"{module}.{name}-Type", text)
+    return text
 
 
 def in_order(messages):

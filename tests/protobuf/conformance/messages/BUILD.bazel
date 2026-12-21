@@ -3,7 +3,6 @@ load("//codegen:defs.bzl", "rattle_proto_library")
 rattle_proto_library(
     name = "test_messages",
     srcs = ["@conformance_protos//:src/google/protobuf/test_messages_proto3.proto"],
-    proved = False,
     strip_import_prefix = "src",
     visibility = ["//tests/protobuf:__subpackages__"],
     deps = ["//protobuf/well_known"],

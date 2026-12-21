@@ -1,0 +1,44 @@
+-- Messages in a body ("Length-Prefixed-Message" in gRPC's description of its protocol over HTTP/2).
+from Rattle.grpc_core.types use Flagged, Message, More, TooLong, incoming-Next as Next
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌≡◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- One message that isn't compressed: a zero, its length in four bytes with the highest first, and its bytes.
+abbrev pub frame : List ℕ → List ℕ
+frame message =
+    let size = length message in
+    [ 0, size / 16777216, size / 65536 % 256, size / 256 % 256, size % 256 ] ++ message
+
+unfoldable pub frames : List (List ℕ) → List ℕ
+frames [] = []
+frames (message ∷ later) = frame message ++ frames later
+
+-- What some bytes begin with.
+pub data First : Type 0 where
+  part : First
+  flagged : ℕ → First
+  too_long : ℕ → First
+  whole : (message rest : List ℕ) → First
+
+abbrev pub size_of : List ℕ → ℕ
+size_of bytes =
+    get_or bytes 1 0 * 16777216 + get_or bytes 2 0 * 65536 + get_or bytes 3 0 * 256 + get_or bytes 4 0
+
+abbrev pub first_frame : (most : ℕ) → List ℕ → First
+first_frame most bytes =
+    cond (ltb (length bytes) 5) part
+      (cond (eqb (get_or bytes 0 0) 0)
+        (cond (ltb most (size_of bytes)) (too_long (size_of bytes))
+          (cond (ltb (length bytes) (5 + size_of bytes)) part
+            (whole (take (size_of bytes) (drop 5 bytes)) (drop (5 + size_of bytes) bytes))))
+        (flagged (get_or bytes 0 0)))
+
+-- What `take` gives, and what is left then.
+abbrev pub IsNext : First → Next → (left before : List ℕ) → Type 0
+IsNext part next left before = (next ≡ More) × (left ≡ before)
+IsNext (flagged flag) next left before = (next ≡ Flagged flag) × (left ≡ before)
+IsNext (too_long size) next left before = (next ≡ TooLong size) × (left ≡ before)
+IsNext (whole message rest) next left before = (next ≡ Message message) × (left ≡ rest)

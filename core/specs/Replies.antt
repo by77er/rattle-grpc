@@ -1,0 +1,40 @@
+-- The order of a response, and what holds of its whole life.
+from Rattle.grpc_core.specs.Framing use frame, frames
+from Rattle.grpc_core.types use
+    After, Alone, Already, Cut, Fresh, Open, Over, outgoing-End as End, outgoing-Outgoing as Outgoing
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The bytes that wait to be sent.
+abbrev pub left : Outgoing → List ℕ
+left it = drop it.sent it.bytes
+
+abbrev pub Same : (old new : Outgoing) → Type 0
+Same old new = (new.phase ≡ old.phase) × (new.bytes ≡ old.bytes) × (new.sent ≡ old.sent)
+
+-- ---- What each method does
+
+abbrev pub Opens : Bool → (old new : Outgoing) → Type 0
+Opens true old new = (old.phase ≡ Fresh) × (new.phase ≡ Open) × (new.bytes ≡ old.bytes) × (new.sent ≡ old.sent)
+Opens false old new = (old.phase ≡ Fresh → ⊥) × Same old new
+
+abbrev pub Adds : Bool → (message : List ℕ) → (old new : Outgoing) → Type 0
+Adds true message old new =
+    (old.phase ≡ Over → ⊥) × (left old ≡ []) × (new.phase ≡ old.phase) × (new.bytes ≡ frame message) × (new.sent ≡ 0)
+Adds false message old new = Same old new
+
+abbrev pub Sends : (count : ℕ) → (old new : Outgoing) → Type 0
+Sends count old new =
+    (old.phase ≡ Open) × (count ≤ length (left old)) × (new.phase ≡ Open) × (new.bytes ≡ old.bytes)
+    × (new.sent ≡ old.sent + count)
+
+abbrev pub Finishes : (is_fine : Bool) → End → (old new : Outgoing) → Type 0
+Finishes is_fine end old new = (new.phase ≡ Over) × (new.bytes ≡ []) × (new.sent ≡ 0) × Ends end is_fine old
+  where
+    Ends : End → Bool → Outgoing → Type 0
+    Ends Already _ old = old.phase ≡ Over
+    Ends Alone is_fine old = (old.phase ≡ Fresh) × (is_fine ≡ true → left old ≡ [])
+    Ends After is_fine old = (old.phase ≡ Open) × ((left old ≡ []) ⊎ (is_fine ≡ false) × (old.sent ≡ 0))
+    Ends Cut is_fine old = (old.phase ≡ Over → ⊥) × (left old ≡ [] → ⊥)

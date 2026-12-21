@@ -1,0 +1,14 @@
+//! The rules of gRPC over HTTP/2 for a server, with no input or output.
+//!
+//! Each function here is proved to end and never to panic, whatever bytes it is given.
+
+#![targets("x86_64-linux")]
+#![total]
+#![never_panics]
+
+pub mod base64;
+pub mod head;
+pub mod incoming;
+pub mod outgoing;
+pub mod status;
+pub mod timeout;
