@@ -194,3 +194,10 @@ pub fn read_packed<T: Drop, C: Codec<T>>(slot: &mut Vec<T>, value: &Value<'_>, d
     }
     Ok(true)
 }
+
+/// Fields that a message doesn't know, as they came.
+pub fn put_unknown(fields: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ fields.now }
+{
+    out.extend_from_slice(fields)
+}

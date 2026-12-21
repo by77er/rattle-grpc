@@ -211,13 +211,13 @@ impl Message for {name} {{
     }}
 
     fn put(&self, out: &mut Vec<u8>) {{
-{put_all}        out.extend_from_slice(&self.unknown_fields);
+{put_all}        shape::put_unknown(&self.unknown_fields, out);
     }}
 
     fn merge_field(&mut self, field: &Field<'_>, depth: u32) -> Result<(), DecodeError> {{
         let known = {known};
         if !known {{
-            self.unknown_fields.extend_from_slice(field.raw);
+            shape::put_unknown(field.raw, &mut self.unknown_fields);
         }}
         Ok(())
     }}
