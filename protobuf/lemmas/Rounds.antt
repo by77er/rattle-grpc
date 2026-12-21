@@ -9,13 +9,13 @@ from Rattle.protobuf.specs.Lemmas.Shapes use run-once, run_onward
 from Rattle.protobuf.specs.Messages use as_reading, merged, merged_next, merged_on, nested
 from Rattle.protobuf.specs.Pairs use of_pair, pair_step, to_pair
 from Rattle.protobuf.specs.Readings use Reading, item, mapped, settled
-from Rattle.protobuf.specs.Rounds use AllFit, Each, Fits, Inside, IsNumber, Perhaps, Returns, Strange, strange_on, taken, written
+from Rattle.protobuf.specs.Rounds use AllFit, Each, Fits, Inside, IsNumber, PairFits, Perhaps, Returns, Strange, strange_on, taken, written
 use Rattle.protobuf.specs.Shapes as shapes
 from RattleGenerated.Prelude use Bool, None, Option, Some, false, length, true, ⊤, ℕ, ◌<◌, ◌^◌, ◌≡◌
 from native.Bool use eqb
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
-from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌
 
 mod _ {M : Type 0} (step : M → Field → Option M) (depth : ℕ) where
   -- Fields that take `old` to `new`.
@@ -70,6 +70,11 @@ mod _ {M : Type 0} (step : M → Field → Option M) (depth : ℕ) where
       ap (λ b. cond b (Some (with kept)) (merged_on step (merged step depth fuel) (with kept) (field_in depth (first ∷ from)))) some_left
       ∙ strange_step known fuel with (first ∷ from) (field_in depth (first ∷ from)) keeps (keeps_strange known with keeps fuel) kept refl
           (subst (λ b. cond b ⊤ next) some_left strange)
+
+pub goes-item : {M : Type 0} (step : M → Field → Option M) (number : ℕ) (value : Value) (old new : M) → IsNumber number
+    → Fits value → step old (written number value) ≡ Some new
+    → AllFit [ (number, value) ] × (taken step old [ (number, value) ] ≡ Some new)
+goes-item step number value old new is_number fits is = ((is_number, fits, tt), ap (merged_next (λ it. Some it)) is)
 
 -- What a shape's items do, where `with` puts a new state of the field in a message, and `Puts` is what the message's step says.
 mod _ {M S : Type 0} (step : M → Field → Option M) (number : ℕ) (is_number : IsNumber number) (with : S → M) where
@@ -164,9 +169,6 @@ passes {b = false} is next = next is
 
 mod _ {A B : Type 0} (key_of : A → Value) (value_of : B → Value) (blank_key : A) (blank : B)
     (read_key : A → Value → Reading A) (read : B → Value → Reading B) (depth : ℕ) where
-  abbrev pub PairFits : (A → Type 0) → (B → Type 0) → A × B → Type 0
-  PairFits FitKey Fit (key, it) = FitKey key × Fit it × (length (records [ (1, key_of key), (2, value_of it) ]) < 2 ^ 64)
-
   pub pair-again : (key : A) (it : B) → Returns key_of (read_key blank_key) key → Returns value_of (read blank) it
       → length (records [ (1, key_of key), (2, value_of it) ]) < 2 ^ 64
       → Returns (of_pair key_of value_of) (to_pair depth read_key read (blank_key, blank)) (key, it)
@@ -186,9 +188,53 @@ mod _ {A B : Type 0} (key_of : A → Value) (value_of : B → Value) (blank_key 
             ∙ goes step depth items (blank_key, blank) (key, it) [] (all, both) ∙ merged-once step depth (key, it) [] in
       (size, ap as_reading so)
 
-mod _ {M : Type 0} (step : ℕ → M → Field → Option M) (empty : M) (wire : M → List ℕ) (Fit : ℕ → M → Type 0)
-    (again : (depth : ℕ) (it : M) → Fit depth it → onward (step depth) depth empty (wire it) ≡ Some it) where
-  pub nested-again : (depth : ℕ) (it : M) → Inside Fit wire depth it
+  pub pairs-again : {FitKey : A → Type 0} {Fit : B → Type 0}
+      → ((key : A) → FitKey key → Returns key_of (read_key blank_key) key)
+      → ((it : B) → Fit it → Returns value_of (read blank) it)
+      → (pair : A × B) → PairFits key_of value_of FitKey Fit pair
+      → Returns (of_pair key_of value_of) (to_pair depth read_key read (blank_key, blank)) pair
+  pairs-again key_law law (key, it) (key_fits, fits, size) = pair-again key it (key_law key key_fits) (law it fits) size
+
+mod _ {M : Type 0} (step : ℕ → M → Field → Option M) (empty : M) (wire : M → List ℕ) (Fit : ℕ → M → Type 0) where
+  -- For one message, as a proof by recursion over a message has it.
+  pub inside-again : (depth : ℕ) (it : M)
+      → ((below : ℕ) → Fit below it → onward (step below) below empty (wire it) ≡ Some it) → Inside Fit wire depth it
       → Returns (λ (it : M). bytes (wire it)) (nested step depth empty) it
-  nested-again zero it fits = absurd fits
-  nested-again (suc depth) it (fits, size) = (size, ap as_reading (again depth it fits))
+  inside-again zero it again (fits, size) = absurd fits
+  inside-again (suc depth) it again (fits, size) = (size, ap as_reading (again depth fits))
+
+  pub nested-again : ((depth : ℕ) (it : M) → Fit depth it → onward (step depth) depth empty (wire it) ≡ Some it)
+      → (depth : ℕ) (it : M) → Inside Fit wire depth it
+      → Returns (λ (it : M). bytes (wire it)) (nested step depth empty) it
+  nested-again again depth it = inside-again depth it (λ below. again below it)
+
+-- What a value makes of a message goes by the steps of the level below, if there is one.
+
+below_none : {M : Type 0} (one two : ℕ → M → Field → Option M) (it : M) (value : Value)
+    → nested one zero it value ≡ nested two zero it value
+below_none one two it (varint _) = refl
+below_none one two it (fixed64 _) = refl
+below_none one two it (bytes _) = refl
+below_none one two it group = refl
+below_none one two it (fixed32 _) = refl
+
+pub nested-zero : {M : Type 0} (one two : ℕ → M → Field → Option M) → nested one zero ≡ nested two zero
+nested-zero one two = fun_ext λ it. fun_ext λ value. below_none one two it value
+
+below_one : {M : Type 0} (step : ℕ → M → Field → Option M) (depth : ℕ) (it : M) (value : Value)
+    → nested (λ _. step depth) (suc depth) it value ≡ nested step (suc depth) it value
+below_one step depth it (varint _) = refl
+below_one step depth it (fixed64 _) = refl
+below_one step depth it (bytes _) = refl
+below_one step depth it group = refl
+below_one step depth it (fixed32 _) = refl
+
+pub nested-suc : {M : Type 0} (step : ℕ → M → Field → Option M) (depth : ℕ) → nested (λ _. step depth) (suc depth) ≡ nested step (suc depth)
+nested-suc step depth = fun_ext λ it. fun_ext λ value. below_one step depth it value
+
+-- The same items and the same message, written in another way.
+pub goes-as : {M : Type 0} {step : M → Field → Option M} {old new new_too : M} {items items_too : List Item}
+    → items_too ≡ items → new ≡ new_too → AllFit items × (taken step old items ≡ Some new)
+    → AllFit items_too × (taken step old items_too ≡ Some new_too)
+goes-as {step = step} {old = old} same same_new (fits, is) =
+    (subst AllFit (sym same) fits, ap (taken step old) same ∙ is ∙ ap (λ it. Some it) same_new)

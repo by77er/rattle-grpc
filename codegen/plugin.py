@@ -11,6 +11,7 @@ from antt import Specs
 from proofs import Proofs
 from model import Library, Unsupported
 from rattle import Code
+from rounds import Rounds
 
 
 def files(request):
@@ -30,6 +31,7 @@ def files(request):
     return {
         "src/lib.rt": Code(library).text(),
         "specs/Lib.antt": Specs(library).text(),
+        "specs/Rounds.antt": Rounds(library).text(),
         "proofs/Lib.antt": Proofs(library).text(),
         "proofs/Invariants.antt": Proofs(library).invariants(),
     }

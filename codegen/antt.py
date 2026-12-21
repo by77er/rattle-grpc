@@ -18,18 +18,19 @@ from std.List use List, [], ◌++◌, ◌∷◌
 
 
 class Specs:
-    def __init__(self, library):
-        self.library = library
+    def __init__(self, library, here=""):
+        """`here` goes before the names of this library's own specs, as `specs.` does in another file."""
+        self.library, self.here, self.ring = library, here, set()
 
     def of(self, message, what):
         """A name of a message's specs, such as `Point-wire`."""
-        at = "" if message.crate == self.library.crate else f"{message.crate}-specs."
+        at = self.here if message.crate == self.library.crate else f"{message.crate}-specs."
         return f"{at}{message.name}-{what}"
 
     def value_of(self, item):
         if item.scalar:
             return f"scalars.of_{item.scalar[2]}"
-        return f"(λ it. fields.bytes ({self.of(item.message, 'wire')} it))"
+        return f"(λ (it : {self.type_of(item)}). fields.bytes ({self.of(item.message, 'wire')} it))"
 
     def applied(self, item, it):
         """The value that stands for `it`, with no λ in the way of a recursion."""
@@ -86,7 +87,7 @@ class Specs:
         if copies:
             out.append(f"from Rattle.{library.crate}.types use {', '.join(copies)}\n")
         out.append(f"use Rattle.{library.crate}.types as types\n")
-        out.append("\npub from Rattle.protobuf.specs.Fields use capped, records\n")
+        out.append("\npub mod Rounds\n\npub from Rattle.protobuf.specs.Fields use capped, records\n")
         done = set()
         for message in in_order(library.own):
             if message in done:

@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Text.Str use is_utf8
 use Rattle.core.specs.Numbers.Int as int
-from Rattle.protobuf.specs.Fields use Field, Item, Value, bytes, field_in, fixed32, fixed64, group, record_of, varint
+from Rattle.protobuf.specs.Fields use Field, Item, Value, bytes, field_in, fixed32, fixed64, group, record_of, records, varint
 from Rattle.protobuf.specs.Messages use merged_next
 from Rattle.protobuf.specs.Readings use Reading, item
 from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ⊤, ℕ, ℤ, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
@@ -51,10 +51,19 @@ Perhaps P (Some it) = P it
 abbrev pub Returns : {A : Type 0} → (A → Value) → (Value → Reading A) → A → Type 0
 Returns value_of read it = Fits (value_of it) × (read (value_of it) ≡ item it)
 
+-- What holds one level further down, if there is one.
+abbrev pub Below : (depth : ℕ) → (ℕ → Type 0) → Type 0
+Below zero _ = ⊥
+Below (suc depth) Holds = Holds depth
+
 -- A message inside another, which takes one level of the depth.
 abbrev pub Inside : {M : Type 0} → (Fit : ℕ → M → Type 0) → (wire : M → List ℕ) → (depth : ℕ) → M → Type 0
-Inside _ _ zero _ = ⊥
-Inside Fit wire (suc depth) it = Fit depth it × (length (wire it) < 2 ^ 64)
+Inside Fit wire depth it = Below depth (λ below. Fit below it) × (length (wire it) < 2 ^ 64)
+
+-- An item of a map.
+abbrev pub PairFits : {A B : Type 0} → (A → Value) → (B → Value) → (A → Type 0) → (B → Type 0) → A × B → Type 0
+PairFits key_of value_of FitKey Fit (key, it) =
+    FitKey key × Fit it × (length (records [ (1, key_of key), (2, value_of it) ]) < 2 ^ 64)
 
 abbrev pub strange_on : (known : ℕ → Bool) → (List ℕ → Type 0) → Option (Field × List ℕ) → Type 0
 strange_on _ _ None = ⊥
