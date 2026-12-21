@@ -1,6 +1,6 @@
 -- `grpc-timeout`: `TimeoutValue TimeoutUnit`, where the value has at most eight digits.
 from Rattle.grpc_core.types use timeout-Timeout as Timeout
-from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ⊤
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length, take
 from std.Bool use cond
@@ -28,5 +28,39 @@ Is (Some value) (Some each) (Some time) = (in_all time ≡ value * each) × (tim
 Is (Some _) (Some _) None = ⊥
 Is _ _ found = found ≡ None
 
+-- What a text says, in billionths of a second.
+abbrev pub each : Option ℕ → Option ℕ → Option ℕ
+each (Some value) (Some size) = Some (value * size)
+each _ _ = None
+
+abbrev pub last : List ℕ → ℕ
+last text = get_or text (length text - 1) 0
+
+abbrev pub time_of : List ℕ → Option ℕ
+time_of text = each (is_number (take (length text - 1) text)) (unit (last text))
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero (Some size) = size
+or_zero None = 0
+
+abbrev pub unit_size : ℕ → ℕ
+unit_size letter = or_zero (unit letter)
+
+-- What was written isn't less than the time, and less than one unit more. Or it is the most that can be said.
+abbrev pub near : (time written size : ℕ) → Type 0
+near time written size =
+    (time ≤ written) × (written < time + size) ⊎ (written ≡ 359999996400000000000) × (359999996400000000000 ≤ time)
+
+abbrev pub NearIn : (time size : ℕ) → Option ℕ → Type 0
+NearIn time size (Some written) = near time written size
+NearIn _ _ None = ⊥
+
+abbrev pub Near : (time : ℕ) → List ℕ → Type 0
+Near time text = NearIn time (unit_size (last text)) (time_of text)
+
 abbrev pub IsTime : List ℕ → Option Timeout → Type 0
 IsTime text found = Is (is_number (take (length text - 1) text)) (unit (get_or text (length text - 1) 0)) found
+
+-- What `read` finds is what the text says.
+abbrev pub ReadsWhatItSays : Type 0
+ReadsWhatItSays = (text : List ℕ) (found : Timeout) → IsTime text (Some found) → time_of text ≡ Some (in_all found)

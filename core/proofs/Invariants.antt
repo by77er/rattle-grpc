@@ -1,16 +1,29 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.grpc_core.crate.given use base64-decode-given, base64-encode-given, status-escape-given, timeout-number-given
+from Rattle.grpc_core.crate.given use base64-decode-given, base64-encode-given, status-escape-given, status-unescape-given, timeout-decimal-given,
+    timeout-number-given
 from Rattle.grpc_core.specs.Base64 use before, decoded, encoded, unpadded
-from Rattle.grpc_core.specs.Statuses use escaped
+from Rattle.grpc_core.specs.Statuses use escaped, unescaped
 from Rattle.grpc_core.specs.Timeouts use digits
-from RattleGenerated.Prelude use ◌≡◌, ◌≤◌, ◌<◌, ◌-◌, ◌^◌
-from native.List use length
+from RattleGenerated.Prelude use Some, ◌≡◌, ◌≤◌, ◌<◌, ◌-◌, ◌^◌
+from native.List use drop, length
 from std.List use ◌++◌
 
 abbrev pub status-escape {𝓁} : status-escape-given {𝓁, _}
 status-escape = record {
   loop-byte = λ now. now.out ++ escaped now.byte-iterator ≡ escaped now.args.message.now;
+}
+
+abbrev pub status-unescape {𝓁} : status-unescape-given {𝓁, _}
+status-unescape = record {
+  loop-rest = λ now. now.out ++ unescaped now.rest.now ≡ unescaped now.args.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub timeout-decimal {𝓁} : timeout-decimal-given {𝓁, _}
+timeout-decimal = record {
+  loop-zeros = λ now. (digits 0 (drop now.zeros now.text) ≡ Some now.args.value) × (now.zeros ≤ 7) × (length now.text ≡ 8);
+  loop-zeros-measure = λ now. 7 - now.zeros;
 }
 
 abbrev pub timeout-number {𝓁} : timeout-number-given {𝓁, _}

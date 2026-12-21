@@ -11,11 +11,15 @@ from Rattle.grpc_core.crate.needs {𝓁} use
     base64-encode-loop-left-preserved-goal,
     base64-encode-returns-goal,
     incoming-impl-Incoming-take-returns-goal, status-escape-loop-byte-init-goal, status-escape-loop-byte-preserved-goal,
-    status-escape-returns-goal, timeout-number-loop-digit-preserved-goal, timeout-number-returns-goal,
+    status-escape-returns-goal, status-first-returns-goal, status-first-returns-then-low-lt16-goal,
+    status-impl-Code-read-returns-goal, status-unescape-loop-rest-preserved-goal, status-unescape-returns-goal, timeout-decimal-loop-zeros-init-goal, timeout-decimal-loop-zeros-preserved-goal,
+    timeout-number-loop-digit-preserved-goal, timeout-number-returns-goal,
     timeout-number-returns-then-digit-gt57-goal
 from Rattle.grpc_core.crate.proofs.Base64 use before_twice, decoded_end, decoded_more, encoded_end, encoded_more
 from Rattle.grpc_core.crate.proofs.Rules use lists
-from Rattle.grpc_core.specs.Statuses use escaped
+from Rattle.grpc_core.crate.proofs.Statuses use alone_first, code_back, pair_first, short_first
+from Rattle.grpc_core.crate.proofs.Timeouts use eight, skip
+from Rattle.grpc_core.specs.Statuses use escaped, unescaped
 from Rattle.grpc_core.specs.Timeouts use digits
 from RattleGenerated.Prelude use ◌^◌, ◌-◌
 from native.List use drop-drop, length
@@ -35,6 +39,28 @@ status-escape-loop-byte-preserved known = grind (lists, append_assoc)
 pub status-escape-returns : status-escape-returns-goal
 unfolding escaped
 status-escape-returns known = grind (lists, append-nil)
+
+pub status-impl-Code-read-returns : status-impl-Code-read-returns-goal
+status-impl-Code-read-returns known = grind (code_back)
+
+pub status-first-returns-then-low-lt16 : status-first-returns-then-low-lt16-goal
+status-first-returns-then-low-lt16 known = grind (pair_first)
+
+pub status-first-returns : status-first-returns-goal
+status-first-returns known = grind (alone_first, short_first)
+
+pub status-unescape-loop-rest-preserved : status-unescape-loop-rest-preserved-goal
+status-unescape-loop-rest-preserved known = grind (lists)
+
+pub status-unescape-returns : status-unescape-returns-goal
+unfolding unescaped
+status-unescape-returns known = grind (lists)
+
+pub timeout-decimal-loop-zeros-init : timeout-decimal-loop-zeros-init-goal
+timeout-decimal-loop-zeros-init known = grind (lists, eight)
+
+pub timeout-decimal-loop-zeros-preserved : timeout-decimal-loop-zeros-preserved-goal
+timeout-decimal-loop-zeros-preserved known = grind (skip)
 
 pub timeout-number-loop-digit-preserved : timeout-number-loop-digit-preserved-goal
 unfolding digits

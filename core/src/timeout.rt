@@ -1,6 +1,9 @@
 //! `grpc-timeout`: how long a client will wait.
 
-ghost { from Rattle.grpc_core.specs.Timeouts use Is, IsTime, digits, is_number, unit };
+ghost { from Rattle.grpc_core.specs.Timeouts use Is, IsTime, Near, digits, in_all, is_number, near, time_of, unit, unit_size };
+ghost { from native.List use drop, length };
+
+use std::vec::Vec;
 
 /// A length of time. `nanoseconds` is less than a second.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -10,7 +13,7 @@ pub struct Timeout {
 }
 
 /// The number that some digits write, if they are one to eight.
-fn number(text: &[u8]) -> Option<u32>
+pub(crate) fn number(text: &[u8]) -> Option<u32>
     ensures { result ≡ is_number text.now }
 {
     if text.len() == 0 || text.len() > 8 {
@@ -52,4 +55,70 @@ pub fn read(text: &[u8]) -> Option<Timeout>
         Some(value) => times(value, text[text.len() - 1]),
         None => None,
     }
+}
+
+/// The most that eight digits can say.
+const MOST: u32 = 99_999_999;
+
+/// A number and its unit for this time: the smallest unit with which it has eight digits at most, rounded up.
+fn scale(time: Timeout) -> (u32, u8)
+    requires { time.nanoseconds < 1000000000 }
+    ensures {
+        (result.0 < 100000000) × (unit result.1 ≡ Some (unit_size result.1))
+        × near (in_all time) (result.0 * unit_size result.1) (unit_size result.1)
+    }
+{
+    let (seconds, rest) = (time.seconds, time.nanoseconds);
+    if seconds == 0 && rest <= MOST {
+        return (rest, b'n');
+    }
+    if seconds < 99 {
+        return (seconds as u32 * 1_000_000 + (rest + 999) / 1000, b'u');
+    }
+    if seconds < 99_999 {
+        return (seconds as u32 * 1000 + (rest + 999_999) / 1_000_000, b'm');
+    }
+    if seconds < 99_999_999 {
+        return (seconds as u32 + (rest + 999_999_999) / 1_000_000_000, b'S');
+    }
+    if seconds < 5_999_999_940 {
+        return (((seconds + (if rest > 0 { 60 } else { 59 })) / 60) as u32, b'M');
+    }
+    if seconds < 359_999_996_400 {
+        return (((seconds + (if rest > 0 { 3600 } else { 3599 })) / 3600) as u32, b'H');
+    }
+    (MOST, b'H')
+}
+
+/// A number's digits, without zeros in front.
+fn decimal(value: u32) -> Vec<u8>
+    requires { value < 100000000 }
+    ensures { is_number result ≡ Some value }
+{
+    let mut text = Vec::new();
+    text.push(b'0' + (value / 10_000_000) as u8);
+    text.push(b'0' + (value / 1_000_000 % 10) as u8);
+    text.push(b'0' + (value / 100_000 % 10) as u8);
+    text.push(b'0' + (value / 10_000 % 10) as u8);
+    text.push(b'0' + (value / 1000 % 10) as u8);
+    text.push(b'0' + (value / 100 % 10) as u8);
+    text.push(b'0' + (value / 10 % 10) as u8);
+    text.push(b'0' + (value % 10) as u8);
+    let mut zeros = 0;
+    while zeros < 7 && text[zeros] == b'0' {
+        zeros += 1;
+    }
+    text[zeros..].to_vec()
+}
+
+/// The value of `grpc-timeout`. It is never less than the time, and more by less than one of the unit that it uses,
+/// unless the time is longer than can be said (about 11,000 years).
+pub fn write(time: Timeout) -> Vec<u8>
+    requires { time.nanoseconds < 1000000000 }
+    ensures { Near (in_all time) result }
+{
+    let (value, letter) = scale(time);
+    let mut text = decimal(value);
+    text.push(letter);
+    text
 }

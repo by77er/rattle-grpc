@@ -1,7 +1,11 @@
 //! How a call ends.
 
-ghost { from Rattle.grpc_core.specs.Statuses use code_text, escaped, hex_digit, number_of };
-ghost { from Rattle.grpc_core.types use status-Code as Code };
+ghost { from Rattle.grpc_core.specs.Statuses use code_text, escaped, hex_digit, hex_value, number_of, unescaped };
+ghost { from Rattle.grpc_core.specs.Timeouts use is_number };
+ghost { from Rattle.grpc_core.types use Fine, status-Code as Code };
+ghost { from native.List use drop, length };
+
+use crate::timeout::number;
 
 use std::vec::Vec;
 
@@ -54,7 +58,7 @@ impl Code {
 
     /// The code with this number. Numbers that there aren't stand for `Unknown`, as gRPC asks.
     pub fn from_number(number: u32) -> Code
-        ensures { (code : Code) → number_of code ≡ number → result ≡ code }
+        ensures { ((code : Code) → number_of code ≡ number → result ≡ code) × (result ≡ Fine → number ≡ 0) }
     {
         match number {
             0 => Code::Fine,
@@ -89,6 +93,19 @@ impl Code {
         text.push(b'0' + number % 10);
         text
     }
+
+    /// Reads the value of `grpc-status`. Whatever isn't the number of a code stands for `Unknown`.
+    pub fn read(text: &[u8]) -> Code
+        ensures {
+            ((code : Code) → text.now ≡ code_text (number_of code) → result ≡ code)
+            × (result ≡ Fine → is_number text.now ≡ Some 0)
+        }
+    {
+        match number(text) {
+            Some(value) => Code::from_number(value),
+            None => Code::Unknown,
+        }
+    }
 }
 
 fn hex(digit: u8) -> u8
@@ -111,6 +128,49 @@ pub fn escape(message: &[u8]) -> Vec<u8>
             out.push(hex(byte / 16));
             out.push(hex(byte % 16));
         }
+    }
+    out
+}
+
+/// What a hexadecimal digit stands for, or 16 for any other byte.
+fn hex_value(digit: u8) -> u8
+    ensures { result ≡ hex_value digit }
+{
+    match digit {
+        b'0'..=b'9' => digit - b'0',
+        b'A'..=b'F' => digit - b'A' + 10,
+        b'a'..=b'f' => digit - b'a' + 10,
+        _ => 16,
+    }
+}
+
+/// The first byte of a message that was escaped, and how many bytes stand for it.
+fn first(text: &[u8]) -> (u8, usize)
+    requires { 0 < length text.now }
+    ensures {
+        (unescaped text.now ≡ result.0 ∷ unescaped (drop result.1 text.now)) × (0 < result.1)
+        × (result.1 ≤ length text.now)
+    }
+{
+    if text.len() >= 3 && text[0] == b'%' {
+        let (high, low) = (hex_value(text[1]), hex_value(text[2]));
+        if high < 16 && low < 16 {
+            return (high * 16 + low, 3);
+        }
+    }
+    (text[0], 1)
+}
+
+/// Reads the value of `grpc-message`. A `%` that isn't followed by two digits stays as it is, as gRPC asks.
+pub fn unescape(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ unescaped text.now }
+{
+    let mut out = Vec::new();
+    let mut rest = text;
+    while rest.len() > 0 {
+        let (byte, size) = first(rest);
+        out.push(byte);
+        rest = &rest[size..];
     }
     out
 }

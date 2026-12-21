@@ -1,0 +1,36 @@
+-- Reading and writing times.
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Timeouts use ReadsWhatItSays, digits, each, in_all, is_number, last, unit
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌∷◌
+from Prim.Native.Nat use suc, zero
+from std.Path use refl
+
+pub reads_what_it_says : ReadsWhatItSays
+reads_what_it_says text found is = by_parts (is_number (take (length text - 1) text)) (unit (last text)) refl refl
+  where
+    by_parts : (value size : Option ℕ) → is_number (take (length text - 1) text) ≡ value → unit (last text) ≡ size
+        → each (is_number (take (length text - 1) text)) (unit (last text)) ≡ Some (in_all found)
+    by_parts (Some value) (Some size) one two = grind (is, one, two)
+    by_parts None size one two = grind (is, one)
+    by_parts (Some value) None one two = grind (is, one, two)
+
+split : (value : ℕ) → value < 100000000
+    → (((((((value / 10000000) * 10 + value / 1000000 % 10) * 10 + value / 100000 % 10) * 10 + value / 10000 % 10) * 10
+      + value / 1000 % 10) * 10 + value / 100 % 10) * 10 + value / 10 % 10) * 10 + value % 10 ≡ value
+split value small = omega (small)
+
+pub eight : (value : ℕ) → value < 100000000
+    → digits 0 [ 48 + value / 10000000, 48 + value / 1000000 % 10, 48 + value / 100000 % 10, 48 + value / 10000 % 10,
+        48 + value / 1000 % 10, 48 + value / 100 % 10, 48 + value / 10 % 10, 48 + value % 10 ] ≡ Some value
+unfolding digits
+eight value small = grind (split value small, small)
+
+-- A zero in front says nothing.
+pub skip : (text : List ℕ) (place : ℕ) → get_elem? text place ≡ Some 48
+    → digits 0 (drop place text) ≡ digits 0 (drop (place + 1) text)
+unfolding digits
+skip [] place is = grind (is)
+skip (digit ∷ later) zero is = grind (is)
+skip (digit ∷ later) (suc place) is = grind (skip later place (grind (is)))

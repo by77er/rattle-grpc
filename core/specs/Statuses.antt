@@ -44,13 +44,18 @@ escaped [] = []
 escaped (byte ∷ later) =
     cond (stays byte) [ byte ] [ 37, hex_digit (byte / 16), hex_digit (byte % 16) ] ++ escaped later
 
--- How a client reads it.
+abbrev pub is_in : (low high byte : ℕ) → Bool
+is_in low high byte = cond (leb low byte) (leb byte high) false
+
+-- How a client reads it. What isn't a digit gives 16.
 abbrev pub hex_value : ℕ → ℕ
-hex_value digit = cond (ltb digit 58) (digit - 48) (digit - 55)
+hex_value digit =
+    cond (is_in 48 57 digit) (digit - 48) (cond (is_in 65 70 digit) (digit - 55) (cond (is_in 97 102 digit) (digit - 87) 16))
 
 unfoldable pub unescaped : List ℕ → List ℕ
 unescaped (first ∷ high ∷ low ∷ later) =
-    cond (eqb first 37) ((hex_value high * 16 + hex_value low) ∷ unescaped later) (first ∷ unescaped (high ∷ low ∷ later))
+    cond (cond (eqb first 37) (cond (ltb (hex_value high) 16) (ltb (hex_value low) 16) false) false)
+      ((hex_value high * 16 + hex_value low) ∷ unescaped later) (first ∷ unescaped (high ∷ low ∷ later))
 unescaped bytes = bytes
 
 -- The client sees the message that the handler gave.

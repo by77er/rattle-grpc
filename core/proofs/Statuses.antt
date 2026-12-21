@@ -1,16 +1,22 @@
 -- `unescaped` undoes `escaped`.
-from Rattle.grpc_core.specs.Statuses use MessageComesBack, escaped, hex_digit, hex_value, stays, unescaped
-from RattleGenerated.Prelude use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌
-from native.Bool use eqb, of_all_below
-from native.List use get_or, length
-from std.Bool use Bool, cond, true
+from Rattle.grpc_core.specs.Statuses use MessageComesBack, code_text, escaped, hex_digit, hex_value, number_of, stays, unescaped
+from Rattle.grpc_core.specs.Timeouts use digits, is_number
+from Rattle.grpc_core.types use
+    Fine, Cancelled, Unknown, InvalidArgument, DeadlineExceeded, NotFound, AlreadyExists, PermissionDenied,
+    ResourceExhausted, FailedPrecondition, Aborted, OutOfRange, Unimplemented, Internal, Unavailable, DataLoss,
+    Unauthenticated, status-Code as Code
+from RattleGenerated.Prelude use Some, ◌≤◌, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌
+from native.Bool use eqb, ltb, of_all_below
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use refl
 
 -- Checked for each byte.
 abbrev one_byte : ℕ → Bool
 one_byte byte = cond (stays byte) (cond (eqb byte 37) (eqb 0 1) true)
-    (eqb (hex_value (hex_digit (byte / 16)) * 16 + hex_value (hex_digit (byte % 16))) byte)
+    (cond (cond (ltb (hex_value (hex_digit (byte / 16))) 16) (ltb (hex_value (hex_digit (byte % 16))) 16) (eqb 0 1))
+      (eqb (hex_value (hex_digit (byte / 16)) * 16 + hex_value (hex_digit (byte % 16))) byte) (eqb 0 1))
 
 each_byte : (byte : ℕ) → byte < 256 → one_byte byte ≡ true
 each_byte byte small = of_all_below 256 one_byte refl byte small
@@ -28,3 +34,45 @@ message_comes_back [] small = grind
 message_comes_back (byte ∷ later) small =
     grind (each_byte byte (small 0 grind), plain byte (escaped later),
       message_comes_back later λ place inside. grind (small (place + 1) grind))
+
+-- The number of each code is read back.
+pub code_back : (code : Code) → is_number (code_text (number_of code)) ≡ Some (number_of code)
+unfolding digits
+code_back Fine = refl
+code_back Cancelled = refl
+code_back Unknown = refl
+code_back InvalidArgument = refl
+code_back DeadlineExceeded = refl
+code_back NotFound = refl
+code_back AlreadyExists = refl
+code_back PermissionDenied = refl
+code_back ResourceExhausted = refl
+code_back FailedPrecondition = refl
+code_back Aborted = refl
+code_back OutOfRange = refl
+code_back Unimplemented = refl
+code_back Internal = refl
+code_back Unavailable = refl
+code_back DataLoss = refl
+code_back Unauthenticated = refl
+
+-- What one step of `unescape` does.
+abbrev is_pair : ℕ → ℕ → ℕ → Bool
+is_pair a b c = cond (eqb a 37) (cond (ltb (hex_value b) 16) (ltb (hex_value c) 16) false) false
+
+pub pair_first : (a b c : ℕ) (later : List ℕ) → is_pair a b c ≡ true
+    → unescaped (a ∷ b ∷ c ∷ later) ≡ (hex_value b * 16 + hex_value c) ∷ unescaped later
+unfolding unescaped
+pair_first a b c later is = grind (is)
+
+pub alone_first : (a b c : ℕ) (later : List ℕ) → is_pair a b c ≡ false
+    → unescaped (a ∷ b ∷ c ∷ later) ≡ a ∷ unescaped (b ∷ c ∷ later)
+unfolding unescaped
+alone_first a b c later is = grind (is)
+
+pub short_first : (text : List ℕ) → 0 < length text → length text < 3 → unescaped text ≡ get_or text 0 0 ∷ unescaped (drop 1 text)
+unfolding unescaped
+short_first [] some few = grind (some)
+short_first (a ∷ []) some few = grind
+short_first (a ∷ b ∷ []) some few = grind
+short_first (_ ∷ _ ∷ _ ∷ _) some few = grind (few)
