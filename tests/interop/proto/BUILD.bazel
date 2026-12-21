@@ -1,0 +1,15 @@
+load("//codegen:defs.bzl", "rattle_proto_library")
+
+# From https://github.com/grpc/grpc-proto at a0515b76877ff1298b0f430198043705a216541d, unchanged.
+rattle_proto_library(
+    name = "grpc_testing",
+    srcs = [
+        "grpc/testing/empty.proto",
+        "grpc/testing/messages.proto",
+        "grpc/testing/test.proto",
+    ],
+    # Only a test uses it.
+    proved = False,
+    strip_import_prefix = "tests/interop/proto",
+    visibility = ["//tests/interop:__pkg__"],
+)

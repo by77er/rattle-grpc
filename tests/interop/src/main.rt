@@ -1,0 +1,240 @@
+//! The server of gRPC's interoperability tests, on 127.0.0.1 at port 7009.
+//! https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md says what each method has to do.
+
+#![targets("x86_64-linux")]
+
+use grpc_testing::{
+    Empty, Payload, ResponseParameters, SimpleRequest, SimpleResponse, StreamingInputCallRequest,
+    StreamingInputCallResponse, StreamingOutputCallRequest, StreamingOutputCallResponse, TestService, serve_test_service,
+};
+use protobuf::message::Message;
+use protobuf::service::{Replies, Requests};
+use rattle_async::net::TcpStream;
+use rattle_async::{Handle, Runtime};
+use rattle_grpc::{Call, Code, Limits, Status, answer};
+use rattle_h2::{Body, Request, Response, Server, Transport};
+use rattle_service::{Clock, Service};
+use std::future::Future;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::println;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use std::vec::Vec;
+
+const INITIAL: &[u8] = b"x-grpc-test-echo-initial";
+const TRAILING: &[u8] = b"x-grpc-test-echo-trailing-bin";
+
+#[derive(Drop)]
+struct Methods {
+    clock: Sleeper,
+}
+
+/// Sends back the two kinds of metadata that the tests ask for.
+fn echo_metadata(call: &Call) {
+    if let Some(value) = call.metadata().get(INITIAL) {
+        let _ = call.add_header(INITIAL, &value);
+    }
+    if let Some(value) = call.metadata().get(TRAILING) {
+        let _ = call.add_trailer(TRAILING, &value);
+    }
+}
+
+fn payload(size: i32) -> Payload {
+    let mut payload = Payload::new();
+    payload.body.resize(size.max(0) as usize, 0);
+    payload
+}
+
+impl Methods {
+    async fn send_all(
+        &self,
+        asked: &Vec<ResponseParameters>,
+        replies: &mut Replies<'_, Call, StreamingOutputCallResponse>,
+    ) -> Result<(), Status> {
+        for one in asked {
+            if one.interval_us > 0 {
+                self.clock.sleep(Duration::from_micros(one.interval_us as u64)).await;
+            }
+            let mut reply = StreamingOutputCallResponse::new();
+            reply.payload = Some(payload(one.size));
+            replies.send(&reply).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The status that a request asks for, if it asks for one.
+fn wanted(status: &Option<grpc_testing::EchoStatus>) -> Result<(), Status> {
+    match status {
+        Some(it) if it.code != 0 => {
+            let mut status = Status::new(Code::from_number(it.code as u32), "");
+            status.message = it.message.as_bytes().to_vec();
+            Err(status)
+        }
+        _ => Ok(()),
+    }
+}
+
+impl TestService<Call, Status> for Methods {
+    async fn empty_call(&self, call: &Call, _request: Empty) -> Result<Empty, Status> {
+        echo_metadata(call);
+        Ok(Empty::new())
+    }
+
+    async fn unary_call(&self, call: &Call, request: SimpleRequest) -> Result<SimpleResponse, Status> {
+        echo_metadata(call);
+        wanted(&request.response_status)?;
+        let mut reply = SimpleResponse::new();
+        reply.payload = Some(payload(request.response_size));
+        Ok(reply)
+    }
+
+    async fn cacheable_unary_call(&self, call: &Call, request: SimpleRequest) -> Result<SimpleResponse, Status> {
+        self.unary_call(call, request).await
+    }
+
+    async fn streaming_output_call<'a>(
+        &self,
+        call: &'a Call,
+        request: StreamingOutputCallRequest,
+        mut replies: Replies<'a, Call, StreamingOutputCallResponse>,
+    ) -> Result<(), Status> {
+        echo_metadata(call);
+        self.send_all(&request.response_parameters, &mut replies).await?;
+        wanted(&request.response_status)
+    }
+
+    async fn streaming_input_call<'a>(
+        &self,
+        call: &'a Call,
+        mut requests: Requests<'a, Call, StreamingInputCallRequest>,
+    ) -> Result<StreamingInputCallResponse, Status> {
+        echo_metadata(call);
+        let mut size = 0;
+        while let Some(request) = requests.next().await? {
+            if let Some(payload) = request.payload {
+                size += payload.body.len();
+            }
+        }
+        let mut reply = StreamingInputCallResponse::new();
+        reply.aggregated_payload_size = size as i32;
+        Ok(reply)
+    }
+
+    async fn full_duplex_call<'a>(
+        &self,
+        call: &'a Call,
+        mut requests: Requests<'a, Call, StreamingOutputCallRequest>,
+        mut replies: Replies<'a, Call, StreamingOutputCallResponse>,
+    ) -> Result<(), Status> {
+        echo_metadata(call);
+        while let Some(request) = requests.next().await? {
+            wanted(&request.response_status)?;
+            self.send_all(&request.response_parameters, &mut replies).await?;
+        }
+        Ok(())
+    }
+
+    async fn half_duplex_call<'a>(
+        &self,
+        call: &'a Call,
+        mut requests: Requests<'a, Call, StreamingOutputCallRequest>,
+        mut replies: Replies<'a, Call, StreamingOutputCallResponse>,
+    ) -> Result<(), Status> {
+        echo_metadata(call);
+        let mut all = Vec::new();
+        while let Some(request) = requests.next().await? {
+            all.push(request);
+        }
+        for request in &all {
+            self.send_all(&request.response_parameters, &mut replies).await?;
+        }
+        Ok(())
+    }
+
+    async fn unimplemented_call(&self, _call: &Call, _request: Empty) -> Result<Empty, Status> {
+        Err(Status::new(Code::Unimplemented, "this method is left out"))
+    }
+}
+
+impl Service<Arc<Call>> for Methods {
+    type Response = ();
+    type Error = Status;
+
+    fn call(&self, call: Arc<Call>) -> impl Future<Output = Result<(), Status>> + Drop + Send {
+        async move {
+            match serve_test_service(self, call.path(), &*call).await {
+                Some(result) => result,
+                None => Err(Status::new(Code::Unimplemented, "there is no such method")),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+struct Sleeper(Handle);
+
+impl Clock for Sleeper {
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Drop + Send {
+        self.0.sleep(duration)
+    }
+}
+
+#[derive(Drop)]
+struct Socket(TcpStream);
+
+impl Transport for Socket {
+    #[partial]
+    #[unconfined]
+    fn poll_read(&mut self, context: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<usize>> {
+        self.0.poll_read(context, buffer)
+    }
+
+    #[partial]
+    #[unconfined]
+    fn poll_write(&mut self, context: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
+        self.0.poll_write(context, bytes)
+    }
+}
+
+#[partial]
+#[unconfined]
+async fn one_call(methods: Arc<Methods>, request: Request, body: Body, response: Response) {
+    answer(&*methods, &methods.clock, Limits::new(), request, body, response).await;
+}
+
+#[partial]
+#[unconfined]
+async fn talk(handle: Handle, methods: Arc<Methods>, stream: TcpStream) {
+    let mut server = Server::new(Socket(stream));
+    while let Some(Ok((request, body, response))) = server.accept().await {
+        let _task = handle.spawn(one_call(methods.clone(), request, body, response));
+    }
+}
+
+#[partial]
+#[unconfined]
+async fn serve(handle: Handle) -> io::Result<()> {
+    let mut listener = handle.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, 7009)))?;
+    let methods = Arc::new(Methods { clock: Sleeper(handle.clone()) });
+    println!("listening on 127.0.0.1:7009");
+    loop {
+        let (stream, _address) = listener.accept().await?;
+        let _task = handle.spawn(talk(handle.clone(), methods.clone(), stream));
+    }
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    let Ok(runtime) = Runtime::new(4) else {
+        println!("can't start the runtime");
+        return;
+    };
+    let handle = runtime.handle().clone();
+    if let Ok(Err(error)) = runtime.run(serve(handle)) {
+        println!("{error}");
+    }
+}
