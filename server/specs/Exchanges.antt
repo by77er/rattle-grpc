@@ -1,0 +1,26 @@
+-- How the half of the stream that the server writes goes with what was done.
+from Rattle.grpc_core.types use After, Alone, Already, Cut, Fresh, Open, Over, outgoing-End as End, outgoing-Phase as Phase
+from Rattle.rattle_grpc.types use
+    Body, Gone, Head, Nothing, Only, Reset, Trailers, exchange-Last as Last, exchange-Writer as Writer
+from RattleGenerated.Prelude use ◌≡◌, ⊤
+
+-- The head can be sent as long as it wasn't, and a body only after it. After the end there is neither.
+abbrev pub InStep : Writer → Phase → Type 0
+InStep (Head _) phase = phase ≡ Fresh
+InStep (Body _) phase = phase ≡ Open
+InStep Gone phase = phase ≡ Fresh → ⊥
+
+-- The pairs of a chosen end and a half that can come up.
+abbrev pub Fits : End → Writer → Type 0
+Fits Alone (Body _) = ⊥
+Fits After (Head _) = ⊥
+Fits _ _ = ⊤
+
+-- What was chosen is what is done, unless the client is gone.
+abbrev pub IsLast : End → Writer → Last → Type 0
+IsLast Alone (Head response) last = last ≡ Only response
+IsLast After (Body body) last = last ≡ Trailers body
+IsLast Cut (Body body) last = last ≡ Reset body
+IsLast Alone (Body _) _ = ⊥
+IsLast After (Head _) _ = ⊥
+IsLast _ writer last = last ≡ Nothing writer

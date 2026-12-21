@@ -1,5 +1,7 @@
 //! The two bodies of one call, and what was done with them.
 
+ghost { from Rattle.rattle_grpc.specs.Exchanges use Fits, InStep, IsLast };
+
 use crate::metadata::Metadata;
 use crate::status::{Status, field};
 use grpc_core::incoming::{Incoming, Next};
@@ -31,6 +33,36 @@ pub(crate) struct Exchange {
     pub(crate) trailers: Metadata,
     /// Why the requests can't be used. It counts more than the status that the handler gives.
     fault: Option<Status>,
+    ghost in_step: { InStep writer outgoing.phase },
+}
+
+/// What is left to do with the stream.
+#[derive(Drop)]
+enum Last {
+    /// Send a head with the status, and no body.
+    Only(Response),
+    /// Send trailers with the status.
+    Trailers(ResponseBody),
+    /// Reset the stream.
+    Reset(ResponseBody),
+    /// The client is gone, or the call had ended.
+    Nothing(Writer),
+}
+
+/// The end that the rules chose, for the half that there is. No other pair can come up.
+#[total]
+#[never_panics]
+fn last(end: End, writer: Writer) -> Last
+    requires { Fits end writer }
+    ensures { IsLast end writer result }
+{
+    match (end, writer) {
+        (End::Alone, Writer::Head(response)) => Last::Only(response),
+        (End::After, Writer::Body(body)) => Last::Trailers(body),
+        (End::Cut, Writer::Body(body)) => Last::Reset(body),
+        (End::Alone, Writer::Body(_)) | (End::After, Writer::Head(_)) => unreachable!(),
+        (_, writer) => Last::Nothing(writer),
+    }
 }
 
 impl Exchange {
@@ -89,14 +121,14 @@ impl Exchange {
     #[unconfined]
     pub(crate) fn poll_flush(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Closed>> {
         while self.outgoing.rest().len() > 0 {
-            if self.outgoing.open() {
+            if matches!(self.writer, Writer::Head(_)) {
                 let head = self.head();
-                match std::mem::replace(&mut self.writer, Writer::Gone) {
-                    Writer::Head(response) => match response.send(&head) {
+                self.outgoing.open();
+                if let Writer::Head(response) = std::mem::replace(&mut self.writer, Writer::Gone) {
+                    match response.send(&head) {
                         Ok(body) => self.writer = Writer::Body(body),
                         Err(_) => return Poll::Ready(Err(Closed)),
-                    },
-                    _ => return Poll::Ready(Err(Closed)),
+                    }
                 }
             }
             let Writer::Body(body) = &self.writer else {
@@ -141,27 +173,29 @@ impl Exchange {
     #[unconfined]
     pub(crate) fn finish(&mut self, status: Status) {
         let status = self.fault.take().unwrap_or(status);
+        let head = self.head();
         let end = self.outgoing.finish(status.code == Code::Fine);
         let writer = std::mem::replace(&mut self.writer, Writer::Gone);
+        let last = last(end, writer);
         // If one of these fails, the client is gone.
-        let _ = match (end, writer) {
-            (End::Alone, Writer::Head(response)) => {
-                let mut fields = self.head();
+        let _ = match last {
+            Last::Only(response) => {
+                let mut fields = head;
                 status.put(&mut fields);
                 self.trailers.put(&mut fields);
                 response.send_empty(&fields)
             }
-            (End::After, Writer::Body(body)) => {
+            Last::Trailers(body) => {
                 let mut fields = Vec::new();
                 status.put(&mut fields);
                 self.trailers.put(&mut fields);
                 body.end_with(&fields)
             }
-            (_, Writer::Body(body)) => {
+            Last::Reset(body) => {
                 body.reset(CANCEL);
                 Ok(())
             }
-            _ => Ok(()),
+            Last::Nothing(_) => Ok(()),
         };
     }
 }
