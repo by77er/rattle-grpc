@@ -1,0 +1,114 @@
+//! Base64 (RFC 4648, 4), as metadata whose names end in `-bin` have it.
+
+ghost { from Rattle.grpc_core.specs.Base64 use decoded, encoded, symbol, unpadded, value };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+fn put_symbol(number: u8) -> u8
+    requires { number < 64 }
+    ensures { result ≡ symbol number }
+{
+    if number < 26 {
+        b'A' + number
+    } else if number < 52 {
+        b'a' + (number - 26)
+    } else if number < 62 {
+        b'0' + (number - 52)
+    } else if number == 62 {
+        b'+'
+    } else {
+        b'/'
+    }
+}
+
+/// What a symbol stands for, or 64 if it isn't one.
+fn read_symbol(symbol: u8) -> u8
+    ensures { result ≡ value symbol }
+{
+    if symbol >= b'A' && symbol <= b'Z' {
+        symbol - b'A'
+    } else if symbol >= b'a' && symbol <= b'z' {
+        symbol - b'a' + 26
+    } else if symbol >= b'0' && symbol <= b'9' {
+        symbol - b'0' + 52
+    } else if symbol == b'+' {
+        62
+    } else if symbol == b'/' {
+        63
+    } else {
+        64
+    }
+}
+
+/// Without padding, as gRPC asks of those who send.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ encoded bytes.now }
+{
+    let mut out = Vec::new();
+    let mut left = bytes;
+    while left.len() >= 3 {
+        out.push(put_symbol(left[0] / 4));
+        out.push(put_symbol(left[0] % 4 * 16 + left[1] / 16));
+        out.push(put_symbol(left[1] % 16 * 4 + left[2] / 64));
+        out.push(put_symbol(left[2] % 64));
+        left = &left[3..];
+    }
+    if left.len() == 2 {
+        out.push(put_symbol(left[0] / 4));
+        out.push(put_symbol(left[0] % 4 * 16 + left[1] / 16));
+        out.push(put_symbol(left[1] % 16 * 4));
+    } else if left.len() == 1 {
+        out.push(put_symbol(left[0] / 4));
+        out.push(put_symbol(left[0] % 4 * 16));
+    }
+    out
+}
+
+/// One `=` less at the end, if there is one.
+fn strip(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ unpadded text.now }
+{
+    if text.len() > 0 && text[text.len() - 1] == b'=' { &text[..text.len() - 1] } else { text }
+}
+
+/// With padding or without it.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ decoded (unpadded (unpadded text.now)) }
+{
+    let mut out = Vec::new();
+    let mut left = strip(strip(text));
+    while left.len() >= 4 {
+        let a = read_symbol(left[0]);
+        let b = read_symbol(left[1]);
+        let c = read_symbol(left[2]);
+        let d = read_symbol(left[3]);
+        if a >= 64 || b >= 64 || c >= 64 || d >= 64 {
+            return None;
+        }
+        out.push(a * 4 + b / 16);
+        out.push(b % 16 * 16 + c / 4);
+        out.push(c % 4 * 64 + d);
+        left = &left[4..];
+    }
+    if left.len() == 0 {
+        return Some(out);
+    }
+    if left.len() == 1 {
+        return None;
+    }
+    let a = read_symbol(left[0]);
+    let b = read_symbol(left[1]);
+    if a >= 64 || b >= 64 {
+        return None;
+    }
+    out.push(a * 4 + b / 16);
+    if left.len() == 3 {
+        let c = read_symbol(left[2]);
+        if c >= 64 {
+            return None;
+        }
+        out.push(b % 16 * 16 + c / 4);
+    }
+    Some(out)
+}

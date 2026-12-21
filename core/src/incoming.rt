@@ -2,6 +2,7 @@
 
 ghost { from Rattle.grpc_core.specs.Framing use IsNext, first_frame };
 ghost { from native.List use drop, length };
+ghost { from native.Bool use eqb };
 
 use std::vec::Vec;
 

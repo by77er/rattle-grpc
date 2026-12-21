@@ -1,0 +1,116 @@
+//! How a call ends.
+
+ghost { from Rattle.grpc_core.specs.Statuses use code_text, escaped, hex_digit, number_of };
+ghost { from Rattle.grpc_core.types use status-Code as Code };
+
+use std::vec::Vec;
+
+/// The codes of `google.rpc.Code`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Code {
+    Fine,
+    Cancelled,
+    Unknown,
+    InvalidArgument,
+    DeadlineExceeded,
+    NotFound,
+    AlreadyExists,
+    PermissionDenied,
+    ResourceExhausted,
+    FailedPrecondition,
+    Aborted,
+    OutOfRange,
+    Unimplemented,
+    Internal,
+    Unavailable,
+    DataLoss,
+    Unauthenticated,
+}
+
+impl Code {
+    pub fn number(self) -> u8
+        ensures { result ≡ number_of self }
+    {
+        match self {
+            Code::Fine => 0,
+            Code::Cancelled => 1,
+            Code::Unknown => 2,
+            Code::InvalidArgument => 3,
+            Code::DeadlineExceeded => 4,
+            Code::NotFound => 5,
+            Code::AlreadyExists => 6,
+            Code::PermissionDenied => 7,
+            Code::ResourceExhausted => 8,
+            Code::FailedPrecondition => 9,
+            Code::Aborted => 10,
+            Code::OutOfRange => 11,
+            Code::Unimplemented => 12,
+            Code::Internal => 13,
+            Code::Unavailable => 14,
+            Code::DataLoss => 15,
+            Code::Unauthenticated => 16,
+        }
+    }
+
+    /// The code with this number. Numbers that there aren't stand for `Unknown`, as gRPC asks.
+    pub fn from_number(number: u32) -> Code
+        ensures { (code : Code) → number_of code ≡ number → result ≡ code }
+    {
+        match number {
+            0 => Code::Fine,
+            1 => Code::Cancelled,
+            3 => Code::InvalidArgument,
+            4 => Code::DeadlineExceeded,
+            5 => Code::NotFound,
+            6 => Code::AlreadyExists,
+            7 => Code::PermissionDenied,
+            8 => Code::ResourceExhausted,
+            9 => Code::FailedPrecondition,
+            10 => Code::Aborted,
+            11 => Code::OutOfRange,
+            12 => Code::Unimplemented,
+            13 => Code::Internal,
+            14 => Code::Unavailable,
+            15 => Code::DataLoss,
+            16 => Code::Unauthenticated,
+            _ => Code::Unknown,
+        }
+    }
+
+    /// The value of `grpc-status`.
+    pub fn text(self) -> Vec<u8>
+        ensures { result ≡ code_text (number_of self) }
+    {
+        let number = self.number();
+        let mut text = Vec::new();
+        if number >= 10 {
+            text.push(b'0' + number / 10);
+        }
+        text.push(b'0' + number % 10);
+        text
+    }
+}
+
+fn hex(digit: u8) -> u8
+    requires { digit < 16 }
+    ensures { result ≡ hex_digit digit }
+{
+    if digit < 10 { b'0' + digit } else { b'A' - 10 + digit }
+}
+
+/// The value of `grpc-message`: printable ASCII but for `%` stays, and any other byte is written as `%` and two digits.
+pub fn escape(message: &[u8]) -> Vec<u8>
+    ensures { result ≡ escaped message.now }
+{
+    let mut out = Vec::new();
+    for &byte in message {
+        if byte >= b' ' && byte <= b'~' && byte != b'%' {
+            out.push(byte);
+        } else {
+            out.push(b'%');
+            out.push(hex(byte / 16));
+            out.push(hex(byte % 16));
+        }
+    }
+    out
+}

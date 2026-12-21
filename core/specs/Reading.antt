@@ -1,0 +1,50 @@
+-- Reading a body in whatever pieces it comes.
+from Rattle.grpc_core.specs.Framing use First, first_frame, frames, part, whole
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌≤◌, ⊤
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub data Read : Type 0 where
+  -- `push`
+  came : List ℕ → Read
+  -- `take`, which gave a message.
+  took : List ℕ → Read
+  -- `take`, which gave none.
+  none : Read
+
+-- What the contracts say of the bytes that are left.
+abbrev pub Reads : (most : ℕ) → Read → (old new : List ℕ) → Type 0
+Reads _ (came bytes) old new = new ≡ old ++ bytes
+Reads most (took message) old new = first_frame most old ≡ whole message new
+Reads _ none old new = new ≡ old
+
+unfoldable pub Reading : (most : ℕ) → List Read → (old new : List ℕ) → Type 0
+Reading _ [] old new = new ≡ old
+Reading most (read ∷ later) old new = (next : List ℕ) × Reads most read old next × Reading most later next new
+
+unfoldable pub all_came : List Read → List ℕ
+all_came [] = []
+all_came (came bytes ∷ later) = bytes ++ all_came later
+all_came (_ ∷ later) = all_came later
+
+unfoldable pub all_took : List Read → List (List ℕ)
+all_took [] = []
+all_took (took message ∷ later) = message ∷ all_took later
+all_took (_ ∷ later) = all_took later
+
+unfoldable pub AllFit : (most : ℕ) → List (List ℕ) → Type 0
+AllFit _ [] = ⊤
+AllFit most (message ∷ later) = (length message ≤ most) × AllFit most later
+
+-- If the client sent these messages, then however its bytes were split and whenever `take` was called: what was taken
+-- are the first of them, and what is left are the others.
+abbrev pub HoweverSplit : Type 0
+HoweverSplit = (most : ℕ) (messages : List (List ℕ)) (life : List Read) (left : List ℕ) → most ≤ 4294967295
+    → AllFit most messages → Reading most life [] left → all_came life ≡ frames messages
+    → (others : List (List ℕ)) × (messages ≡ all_took life ++ others) × (left ≡ frames others)
+
+-- So once all has come and no whole message is left, every message was taken, and nothing is left.
+abbrev pub TakesAll : Type 0
+TakesAll = (most : ℕ) (messages : List (List ℕ)) (life : List Read) (left : List ℕ) → most ≤ 4294967295
+    → AllFit most messages → Reading most life [] left → all_came life ≡ frames messages → first_frame most left ≡ part
+    → (all_took life ≡ messages) × (left ≡ [])

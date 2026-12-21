@@ -1,0 +1,59 @@
+-- `grpc-status` and `grpc-message`.
+from Rattle.grpc_core.types use
+    Fine, Cancelled, Unknown, InvalidArgument, DeadlineExceeded, NotFound, AlreadyExists, PermissionDenied,
+    ResourceExhausted, FailedPrecondition, Aborted, OutOfRange, Unimplemented, Internal, Unavailable, DataLoss,
+    Unauthenticated, status-Code as Code
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub number_of : Code → ℕ
+number_of Fine = 0
+number_of Cancelled = 1
+number_of Unknown = 2
+number_of InvalidArgument = 3
+number_of DeadlineExceeded = 4
+number_of NotFound = 5
+number_of AlreadyExists = 6
+number_of PermissionDenied = 7
+number_of ResourceExhausted = 8
+number_of FailedPrecondition = 9
+number_of Aborted = 10
+number_of OutOfRange = 11
+number_of Unimplemented = 12
+number_of Internal = 13
+number_of Unavailable = 14
+number_of DataLoss = 15
+number_of Unauthenticated = 16
+
+-- Decimal digits, for numbers below 100.
+abbrev pub code_text : ℕ → List ℕ
+code_text number = cond (ltb number 10) [ 48 + number ] [ 48 + number / 10, 48 + number % 10 ]
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit digit = cond (ltb digit 10) (48 + digit) (55 + digit)
+
+-- Bytes from the space to `~`, but for `%`.
+abbrev pub stays : ℕ → Bool
+stays byte = cond (leb 32 byte) (cond (leb byte 126) (cond (eqb byte 37) false (eqb 0 0)) false) false
+
+unfoldable pub escaped : List ℕ → List ℕ
+escaped [] = []
+escaped (byte ∷ later) =
+    cond (stays byte) [ byte ] [ 37, hex_digit (byte / 16), hex_digit (byte % 16) ] ++ escaped later
+
+-- How a client reads it.
+abbrev pub hex_value : ℕ → ℕ
+hex_value digit = cond (ltb digit 58) (digit - 48) (digit - 55)
+
+unfoldable pub unescaped : List ℕ → List ℕ
+unescaped (first ∷ high ∷ low ∷ later) =
+    cond (eqb first 37) ((hex_value high * 16 + hex_value low) ∷ unescaped later) (first ∷ unescaped (high ∷ low ∷ later))
+unescaped bytes = bytes
+
+-- The client sees the message that the handler gave.
+abbrev pub MessageComesBack : Type 0
+MessageComesBack = (message : List ℕ) → ((place : ℕ) → place < length message → get_or message place 0 < 256)
+    → unescaped (escaped message) ≡ message

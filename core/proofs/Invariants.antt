@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.grpc_core.crate.given use base64-decode-given, base64-encode-given, status-escape-given, timeout-number-given
+from Rattle.grpc_core.specs.Base64 use before, decoded, encoded, unpadded
+from Rattle.grpc_core.specs.Statuses use escaped
+from Rattle.grpc_core.specs.Timeouts use digits
+from RattleGenerated.Prelude use ◌≡◌, ◌≤◌, ◌<◌, ◌-◌, ◌^◌
+from native.List use length
+from std.List use ◌++◌
+
+abbrev pub status-escape {𝓁} : status-escape-given {𝓁, _}
+status-escape = record {
+  loop-byte = λ now. now.out ++ escaped now.byte-iterator ≡ escaped now.args.message.now;
+}
+
+abbrev pub timeout-number {𝓁} : timeout-number-given {𝓁, _}
+timeout-number = record {
+  loop-digit = λ now.
+      (digits now.value now.digit-iterator ≡ digits 0 now.args.text.now)
+      × (length now.digit-iterator ≤ 8) × (now.value < 10 ^ (8 - length now.digit-iterator));
+}
+
+abbrev pub base64-encode {𝓁} : base64-encode-given {𝓁, _}
+base64-encode = record {
+  loop-left = λ now. now.out ++ encoded now.left.now ≡ encoded now.args.bytes.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub base64-decode {𝓁} : base64-decode-given {𝓁, _}
+base64-decode = record {
+  loop-left = λ now. before now.out (decoded now.left.now) ≡ decoded (unpadded (unpadded now.args.text.now));
+  loop-left-measure = λ now. length now.left;
+}

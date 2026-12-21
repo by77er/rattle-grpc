@@ -1,0 +1,55 @@
+//! `grpc-timeout`: how long a client will wait.
+
+ghost { from Rattle.grpc_core.specs.Timeouts use Is, IsTime, digits, is_number, unit };
+
+/// A length of time. `nanoseconds` is less than a second.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Timeout {
+    pub seconds: u64,
+    pub nanoseconds: u32,
+}
+
+/// The number that some digits write, if they are one to eight.
+fn number(text: &[u8]) -> Option<u32>
+    ensures { result ≡ is_number text.now }
+{
+    if text.len() == 0 || text.len() > 8 {
+        return None;
+    }
+    let mut value = 0;
+    for &digit in text {
+        if digit < b'0' || digit > b'9' {
+            return None;
+        }
+        value = value * 10 + (digit - b'0') as u32;
+    }
+    Some(value)
+}
+
+/// This many of a unit: hours, minutes, seconds, or thousandths, millionths or billionths of a second.
+fn times(value: u32, letter: u8) -> Option<Timeout>
+    ensures { Is (Some value) (unit letter) result }
+{
+    match letter {
+        b'H' => Some(Timeout { seconds: value as u64 * 3600, nanoseconds: 0 }),
+        b'M' => Some(Timeout { seconds: value as u64 * 60, nanoseconds: 0 }),
+        b'S' => Some(Timeout { seconds: value as u64, nanoseconds: 0 }),
+        b'm' => Some(Timeout { seconds: value as u64 / 1000, nanoseconds: value % 1000 * 1_000_000 }),
+        b'u' => Some(Timeout { seconds: value as u64 / 1_000_000, nanoseconds: value % 1_000_000 * 1000 }),
+        b'n' => Some(Timeout { seconds: value as u64 / 1_000_000_000, nanoseconds: value % 1_000_000_000 }),
+        _ => None,
+    }
+}
+
+/// Up to eight digits, and a unit.
+pub fn read(text: &[u8]) -> Option<Timeout>
+    ensures { IsTime text.now result }
+{
+    if text.len() == 0 {
+        return None;
+    }
+    match number(&text[..text.len() - 1]) {
+        Some(value) => times(value, text[text.len() - 1]),
+        None => None,
+    }
+}

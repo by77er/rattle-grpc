@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Code {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.grpc_core.crate.needs {𝓁} use
+    base64-decode-loop-left-preserved-goal,
+    base64-decode-returns-then-d-ge64-goal,
+    base64-decode-returns-then-len-eq0-goal,
+    base64-decode-returns-then-len-eq1-goal,
+    base64-decode-returns-then-b-ge64-goal,
+    base64-decode-returns-then-c-ge64-goal,
+    base64-decode-returns-goal,
+    base64-encode-loop-left-preserved-goal,
+    base64-encode-returns-goal,
+    incoming-impl-Incoming-take-returns-goal, status-escape-loop-byte-init-goal, status-escape-loop-byte-preserved-goal,
+    status-escape-returns-goal, timeout-number-loop-digit-preserved-goal, timeout-number-returns-goal,
+    timeout-number-returns-then-digit-gt57-goal
+from Rattle.grpc_core.crate.proofs.Base64 use before_twice, decoded_end, decoded_more, encoded_end, encoded_more
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Statuses use escaped
+from Rattle.grpc_core.specs.Timeouts use digits
+from RattleGenerated.Prelude use ◌^◌, ◌-◌
+from native.List use drop-drop, length
+from native.Nat use pow-succ'
+from std.List use append-nil, append_assoc
+
+pub incoming-impl-Incoming-take-returns : incoming-impl-Incoming-take-returns-goal
+incoming-impl-Incoming-take-returns known = grind (lists, drop-drop)
+
+pub status-escape-loop-byte-init : status-escape-loop-byte-init-goal
+status-escape-loop-byte-init known = grind (lists)
+
+pub status-escape-loop-byte-preserved : status-escape-loop-byte-preserved-goal
+unfolding escaped
+status-escape-loop-byte-preserved known = grind (lists, append_assoc)
+
+pub status-escape-returns : status-escape-returns-goal
+unfolding escaped
+status-escape-returns known = grind (lists, append-nil)
+
+pub timeout-number-loop-digit-preserved : timeout-number-loop-digit-preserved-goal
+unfolding digits
+timeout-number-loop-digit-preserved known =
+    grind (lists, pow-succ' 10 (8 - length known.loop-digit.digit-iterator))
+
+pub timeout-number-returns-then-digit-gt57 : timeout-number-returns-then-digit-gt57-goal
+unfolding digits
+timeout-number-returns-then-digit-gt57 known = grind
+
+pub timeout-number-returns : timeout-number-returns-goal
+unfolding digits
+timeout-number-returns known = grind
+
+pub base64-encode-loop-left-preserved : base64-encode-loop-left-preserved-goal
+base64-encode-loop-left-preserved known = grind (lists, encoded_more known.loop-left.left.now)
+
+pub base64-encode-returns : base64-encode-returns-goal
+base64-encode-returns known = grind (lists, encoded_end known.loop-left.left.now)
+
+pub base64-decode-loop-left-preserved : base64-decode-loop-left-preserved-goal
+base64-decode-loop-left-preserved known =
+    grind (lists, decoded_more known.loop-left.left.now, before_twice known.loop-left.out)
+
+pub base64-decode-returns-then-d-ge64 : base64-decode-returns-then-d-ge64-goal
+base64-decode-returns-then-d-ge64 known = grind (decoded_more known.loop-left.left.now)
+
+pub base64-decode-returns-then-len-eq0 : base64-decode-returns-then-len-eq0-goal
+base64-decode-returns-then-len-eq0 known = grind (lists, decoded_end known.loop-left.left.now)
+
+pub base64-decode-returns-then-len-eq1 : base64-decode-returns-then-len-eq1-goal
+base64-decode-returns-then-len-eq1 known = grind (lists, decoded_end known.loop-left.left.now)
+
+pub base64-decode-returns-then-b-ge64 : base64-decode-returns-then-b-ge64-goal
+base64-decode-returns-then-b-ge64 known = grind (lists, decoded_end known.loop-left.left.now)
+
+pub base64-decode-returns-then-c-ge64 : base64-decode-returns-then-c-ge64-goal
+base64-decode-returns-then-c-ge64 known = grind (lists, decoded_end known.loop-left.left.now)
+
+pub base64-decode-returns : base64-decode-returns-goal
+base64-decode-returns known = grind (lists, decoded_end known.loop-left.left.now)

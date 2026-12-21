@@ -2,7 +2,7 @@
 from Rattle.grpc_core.specs.Framing use frame, frames
 from Rattle.grpc_core.types use
     After, Alone, Already, Cut, Fresh, Open, Over, outgoing-End as End, outgoing-Outgoing as Outgoing
-from RattleGenerated.Prelude use ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌, ⊤
 from native.List use drop, length, take
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -30,11 +30,124 @@ Sends count old new =
     (old.phase ≡ Open) × (count ≤ length (left old)) × (new.phase ≡ Open) × (new.bytes ≡ old.bytes)
     × (new.sent ≡ old.sent + count)
 
+-- When each end is chosen.
+abbrev pub Ends : End → (is_fine : Bool) → (old : Outgoing) → Type 0
+Ends Already _ old = old.phase ≡ Over
+Ends Alone is_fine old = (old.phase ≡ Fresh) × (is_fine ≡ true → left old ≡ [])
+Ends After is_fine old = (old.phase ≡ Open) × ((left old ≡ []) ⊎ (is_fine ≡ false) × (old.sent ≡ 0))
+Ends Cut is_fine old = (old.phase ≡ Over → ⊥) × (left old ≡ [] → ⊥)
+
 abbrev pub Finishes : (is_fine : Bool) → End → (old new : Outgoing) → Type 0
 Finishes is_fine end old new = (new.phase ≡ Over) × (new.bytes ≡ []) × (new.sent ≡ 0) × Ends end is_fine old
-  where
-    Ends : End → Bool → Outgoing → Type 0
-    Ends Already _ old = old.phase ≡ Over
-    Ends Alone is_fine old = (old.phase ≡ Fresh) × (is_fine ≡ true → left old ≡ [])
-    Ends After is_fine old = (old.phase ≡ Open) × ((left old ≡ []) ⊎ (is_fine ≡ false) × (old.sent ≡ 0))
-    Ends Cut is_fine old = (old.phase ≡ Over → ⊥) × (left old ≡ [] → ⊥)
+
+-- ---- A whole life
+
+pub data Done : Type 0 where
+  opened : Done
+  added : (message : List ℕ) → Done
+  sent : (bytes : List ℕ) → Done
+  ended : (is_fine : Bool) → End → Done
+  -- A call that was refused.
+  nothing : Done
+
+abbrev pub Does : Done → (old new : Outgoing) → Type 0
+Does opened old new = Opens true old new
+Does (added message) old new = Adds true message old new
+Does (sent bytes) old new = Sends (length bytes) old new × (bytes ≡ take (length bytes) (left old))
+Does (ended is_fine end) old new = Finishes is_fine end old new
+Does nothing old new = Same old new
+
+-- What holds of every value of the type.
+abbrev pub Sound : Outgoing → Type 0
+Sound it = (it.sent ≤ length it.bytes) × (it.phase ≡ Fresh → it.sent ≡ 0)
+
+unfoldable pub Life : List Done → (old new : Outgoing) → Type 0
+Life [] old new = new ≡ old
+Life (done ∷ later) old new = (next : Outgoing) × Does done old next × Sound next × Life later next new
+
+abbrev pub Begins : Outgoing → Type 0
+Begins it = (it.phase ≡ Fresh) × (it.bytes ≡ []) × (it.sent ≡ 0)
+
+-- ---- What the client gets
+
+pub data Piece : Type 0 where
+  -- The fields that begin a response.
+  head : Piece
+  data_of : List ℕ → Piece
+  -- The one status, in trailers or in a head without a body.
+  status : (is_fine : Bool) → Piece
+  head_and_status : (is_fine : Bool) → Piece
+  reset : Piece
+
+abbrev pub ending : Bool → End → List Piece
+ending is_fine Alone = [ head_and_status is_fine ]
+ending is_fine After = [ status is_fine ]
+ending _ Cut = [ reset ]
+ending _ Already = []
+
+abbrev pub piece : Done → List Piece
+piece opened = [ head ]
+piece (added _) = []
+piece (sent bytes) = [ data_of bytes ]
+piece (ended is_fine end) = ending is_fine end
+piece nothing = []
+
+unfoldable pub pieces : List Done → List Piece
+pieces [] = []
+pieces (done ∷ later) = piece done ++ pieces later
+
+-- The messages that the handler sent.
+unfoldable pub messages : List Done → List (List ℕ)
+messages [] = []
+messages (added message ∷ later) = message ∷ messages later
+messages (_ ∷ later) = messages later
+
+-- A response that goes on: its head, and pieces of its body.
+unfoldable pub body : List Piece → List ℕ
+body [] = []
+body (data_of bytes ∷ later) = bytes ++ body later
+body (_ ∷ later) = body later
+
+-- After the head, there are only bytes, and then one end at most.
+unfoldable pub InOrder : (has_head : Bool) → List Piece → Type 0
+InOrder _ [] = ⊤
+InOrder false (head ∷ later) = InOrder true later
+InOrder false (head_and_status _ ∷ later) = later ≡ []
+InOrder true (data_of _ ∷ later) = InOrder true later
+InOrder true (status _ ∷ later) = later ≡ []
+InOrder _ (reset ∷ later) = later ≡ []
+InOrder _ _ = ⊥
+
+-- The end of a list of pieces, if there is one.
+unfoldable pub HasEnd : List Piece → Type 0
+HasEnd [] = ⊥
+HasEnd (head ∷ later) = HasEnd later
+HasEnd (data_of _ ∷ later) = HasEnd later
+HasEnd _ = ⊤
+
+unfoldable pub EndsWith : Piece → List Piece → Type 0
+EndsWith _ [] = ⊥
+EndsWith last (first ∷ later) = (first ≡ last) × (later ≡ []) ⊎ EndsWith last later
+
+-- ---- The claims, for whatever is done with a response, in whatever order
+
+-- The client gets a head, then bytes, and then one end at most, with nothing after it.
+abbrev pub KeepsOrder : Type 0
+KeepsOrder = (old new : Outgoing) (life : List Done) → Begins old → Life life old new → InOrder false (pieces life)
+
+-- Once `finish` was called, there has been an end.
+abbrev pub EndsOnce : Type 0
+EndsOnce = (old new : Outgoing) (life : List Done) → Begins old → Life life old new → new.phase ≡ Over
+    → HasEnd (pieces life)
+
+-- If the status says that all went well, the client got every message that the handler sent, in order and whole.
+abbrev pub FineMeansAll : Type 0
+FineMeansAll = (old new : Outgoing) (life : List Done) → Begins old → Life life old new
+    → EndsWith (status true) (pieces life) ⊎ EndsWith (head_and_status true) (pieces life)
+    → body (pieces life) ≡ frames (messages life)
+
+-- Whatever the status says, the bytes before it are whole messages: the first ones that the handler sent.
+abbrev pub StatusAfterWhole : Type 0
+StatusAfterWhole = (old new : Outgoing) (life : List Done) (is_fine : Bool) → Begins old → Life life old new
+    → EndsWith (status is_fine) (pieces life)
+    → (got lost : List (List ℕ)) × (messages life ≡ got ++ lost) × (body (pieces life) ≡ frames got)

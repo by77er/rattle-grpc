@@ -1,0 +1,31 @@
+//! What the head of a request says.
+
+/// Whether `content-type` is gRPC's, with messages in any format or in Protobuf's.
+pub fn is_grpc(content_type: &[u8]) -> bool {
+    let name = b"application/grpc";
+    if content_type.len() < name.len() || content_type[..name.len()] != *name {
+        return false;
+    }
+    let rest = &content_type[name.len()..];
+    rest.len() == 0 || rest[0] == b';' || rest == b"+proto" || rest.len() > 6 && rest[..7] == *b"+proto;"
+}
+
+/// Whether a field belongs to the protocol, so that it is no metadata of the program's.
+pub fn is_reserved(name: &[u8]) -> bool {
+    name.len() == 0
+        || name[0] == b':'
+        || name.len() >= 5 && name[..5] == *b"grpc-"
+        || name == b"content-type"
+        || name == b"content-length"
+        || name == b"te"
+        || name == b"connection"
+        || name == b"keep-alive"
+        || name == b"proxy-connection"
+        || name == b"transfer-encoding"
+        || name == b"upgrade"
+}
+
+/// Whether metadata with this name has bytes in base64.
+pub fn is_binary(name: &[u8]) -> bool {
+    name.len() >= 4 && name[name.len() - 4..] == *b"-bin"
+}

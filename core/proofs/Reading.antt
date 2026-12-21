@@ -1,0 +1,87 @@
+-- What is read doesn't depend on how the bytes are split.
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Framing use First, first_frame, frame, frames, part, size_of, whole
+from Rattle.grpc_core.specs.Reading use
+    AllFit, HoweverSplit, Read, Reading, Reads, TakesAll, all_came, all_took, came, none, took
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌
+from native.List use drop, drop_left, length, lengths, take, take-append-drop, take_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, sym
+
+number_back : (size : ℕ) → size ≤ 4294967295
+    → size / 16777216 * 16777216 + size / 65536 % 256 * 65536 + size / 256 % 256 * 256 + size % 256 ≡ size
+number_back size small = omega (small)
+
+size_back : (message after : List ℕ) → length message ≤ 4294967295 → size_of (frame message ++ after) ≡ length message
+size_back message after small = grind only (number_back (length message) small)
+
+-- The first of some frames is read back, whatever comes after it.
+pub first_back : (most : ℕ) (message after : List ℕ) → most ≤ 4294967295 → length message ≤ most
+    → first_frame most (frame message ++ after) ≡ whole message after
+first_back most message after small fits =
+    let size = size_back message after (omega (small, fits)) in
+    grind (lists, size, fits, drop_left message after, take_left message after)
+
+-- A first frame that has come whole stays, whatever comes later.
+split_tail : (size : ℕ) (tail more : List ℕ) → size ≤ length tail
+    → (take size (tail ++ more) ≡ take size tail) × (drop size (tail ++ more) ≡ drop size tail ++ more)
+split_tail size tail more inside =
+    let first = take size tail in
+    let rest = drop size tail in
+    let whole_tail = take-append-drop size tail in
+    let joined : tail ++ more ≡ first ++ (rest ++ more) = grind only (whole_tail, append_assoc) in
+    let long : length first ≡ size = grind (lengths, inside) in
+    (grind only (joined, long, take_left first (rest ++ more)), grind only (joined, long, drop_left first (rest ++ more)))
+
+still_first : (most : ℕ) (old more message new : List ℕ) → first_frame most old ≡ whole message new
+    → first_frame most (old ++ more) ≡ whole message (new ++ more)
+still_first most (a ∷ b ∷ c ∷ d ∷ e ∷ tail) more message new is =
+    let size = b * 16777216 + c * 65536 + d * 256 + e in
+    grind (lists, is, split_tail size tail more)
+still_first most [] more message new is = grind (is)
+still_first most (_ ∷ []) more message new is = grind (is)
+still_first most (_ ∷ _ ∷ []) more message new is = grind (is)
+still_first most (_ ∷ _ ∷ _ ∷ []) more message new is = grind (is)
+still_first most (_ ∷ _ ∷ _ ∷ _ ∷ []) more message new is = grind (is)
+
+-- If the first frame has come whole, and what came is the start of some frames, then it is the first of those.
+one_taken : (most : ℕ) (messages : List (List ℕ)) (old new more message : List ℕ) → most ≤ 4294967295 → AllFit most messages
+    → old ++ more ≡ frames messages → first_frame most old ≡ whole message new
+    → (others : List (List ℕ)) × (messages ≡ message ∷ others) × (new ++ more ≡ frames others) × AllFit most others
+unfolding frames AllFit
+one_taken most [] old new more message small fit begins is = grind (still_first most old more message new is, begins)
+one_taken most (first ∷ others) old new more message small fit begins is =
+    let there = still_first most old more message new is in
+    let same = first_back most first (frames others) small fit.0 in
+    (others, grind (there, same, begins), grind (there, same, begins), fit.1)
+
+goes : (most : ℕ) (messages : List (List ℕ)) (life : List Read) (old new : List ℕ) → most ≤ 4294967295 → AllFit most messages
+    → Reading most life old new → old ++ all_came life ≡ frames messages
+    → (others : List (List ℕ)) × (messages ≡ all_took life ++ others) × (new ≡ frames others) × AllFit most others
+unfolding Reading all_came all_took
+goes most messages [] old new small fit reading begins = (messages, grind, grind (append-nil, reading, begins), fit)
+goes most messages (came bytes ∷ later) old new small fit (next, does, reading) begins =
+    goes most messages later next new small fit reading (grind (append_assoc, does, begins))
+goes most messages (none ∷ later) old new small fit (next, does, reading) begins =
+    goes most messages later next new small fit reading (grind (does, begins))
+goes most messages (took message ∷ later) old new small fit (next, does, reading) begins =
+    let (others, are, rest, fits) = one_taken most messages old next (all_came later) message small fit begins does in
+    let (last, these, left, fine) = goes most others later next new small fits reading rest in
+    (last, grind (are, these), left, fine)
+
+pub however_split : HoweverSplit
+however_split most messages life left small fit reading all =
+    let (others, are, rest, _) = goes most messages life [] left small fit reading (grind (all)) in (others, are, rest)
+
+ended : (most : ℕ) (messages taken others : List (List ℕ)) (left : List ℕ) → most ≤ 4294967295
+    → messages ≡ taken ++ others → left ≡ frames others → AllFit most others → first_frame most left ≡ part
+    → (taken ≡ messages) × (left ≡ [])
+unfolding frames AllFit
+ended most messages taken [] left small are rest fits over = grind (append-nil, are, rest)
+ended most messages taken (first ∷ others) left small are rest fits over =
+    grind (first_back most first (frames others) small fits.0, rest, over)
+
+pub takes_all : TakesAll
+takes_all most messages life left small fit reading all over =
+    let (others, are, rest, fits) = goes most messages life [] left small fit reading (grind (all)) in
+    ended most messages (all_took life) others left small are rest fits over

@@ -1,0 +1,63 @@
+-- Base64 (RFC 4648, 4).
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌, ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Table 1.
+abbrev pub symbol : ℕ → ℕ
+symbol number =
+    cond (ltb number 26) (65 + number) (cond (ltb number 52) (97 + (number - 26)) (cond (ltb number 62) (48 + (number - 52))
+      (cond (eqb number 62) 43 47)))
+
+abbrev pub between : (low high it : ℕ) → Bool
+between low high it = cond (leb low it) (leb it high) false
+
+-- What a symbol stands for, or 64.
+abbrev pub value : ℕ → ℕ
+value letter =
+    cond (between 65 90 letter) (letter - 65) (cond (between 97 122 letter) (letter - 97 + 26)
+      (cond (between 48 57 letter) (letter - 48 + 52) (cond (eqb letter 43) 62 (cond (eqb letter 47) 63 64))))
+
+unfoldable pub encoded : List ℕ → List ℕ
+encoded (a ∷ b ∷ c ∷ later) =
+    symbol (a / 4) ∷ symbol (a % 4 * 16 + b / 16) ∷ symbol (b % 16 * 4 + c / 64) ∷ symbol (c % 64) ∷ encoded later
+encoded (a ∷ b ∷ []) = [ symbol (a / 4), symbol (a % 4 * 16 + b / 16), symbol (b % 16 * 4) ]
+encoded (a ∷ []) = [ symbol (a / 4), symbol (a % 4 * 16) ]
+encoded [] = []
+
+abbrev pub good : ℕ → Bool
+good letter = ltb (value letter) 64
+
+abbrev pub before : List ℕ → Option (List ℕ) → Option (List ℕ)
+before bytes (Some later) = Some (bytes ++ later)
+before _ None = None
+
+abbrev pub checked : Bool → Option (List ℕ) → Option (List ℕ)
+checked is_good found = cond is_good found None
+
+abbrev pub both : Bool → Bool → Bool
+both a b = cond a b false
+
+unfoldable pub decoded : List ℕ → Option (List ℕ)
+decoded (a ∷ b ∷ c ∷ d ∷ later) =
+    checked (both (good a) (both (good b) (both (good c) (good d))))
+      (before [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4, value c % 4 * 64 + value d ] (decoded later))
+decoded (a ∷ b ∷ c ∷ []) =
+    checked (both (good a) (both (good b) (good c))) (Some [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4 ])
+decoded (a ∷ b ∷ []) = checked (both (good a) (good b)) (Some [ value a * 4 + value b / 16 ])
+decoded (a ∷ []) = None
+decoded [] = Some []
+
+abbrev pub unpadded : List ℕ → List ℕ
+unpadded text =
+    cond (both (ltb 0 (length text)) (eqb (get_or text (length text - 1) 0) 61)) (take (length text - 1) text) text
+
+unfoldable pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (first ∷ later) = (first < 256) × AreBytes later
+
+abbrev pub BytesComeBack : Type 0
+BytesComeBack = (bytes : List ℕ) → AreBytes bytes → decoded (encoded bytes) ≡ Some bytes

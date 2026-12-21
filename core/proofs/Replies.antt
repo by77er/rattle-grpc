@@ -1,0 +1,170 @@
+-- The claims about a response's whole life.
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Framing use frame, frames
+from Rattle.grpc_core.specs.Replies use
+    Begins, Does, Done, EndsOnce, EndsWith, FineMeansAll, HasEnd, InOrder, KeepsOrder, Life, Piece, Sound, StatusAfterWhole,
+    added, body, data_of, ended, head, head_and_status, left, messages, nothing, opened, pieces, reset, sent, status
+from Rattle.grpc_core.types use
+    After, Alone, Already, Cut, Fresh, Open, Over, outgoing-End as End, outgoing-Outgoing as Outgoing
+from RattleGenerated.Prelude use inl, inr, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop, length, take, drop-drop, take-append-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl
+
+-- After the end nothing more is sent.
+over : (life : List Done) (old new : Outgoing) → old.phase ≡ Over → Life life old new → (pieces life ≡ []) × (new.phase ≡ Over)
+unfolding Life pieces
+over [] old new is life = grind (is, life)
+over (opened ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (added message ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (sent bytes ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (ended is_fine Already ∷ later) old new is (next, does, _, life) = grind (is, does, over later next new does.0 life)
+over (ended is_fine Alone ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (ended is_fine After ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (ended is_fine Cut ∷ later) old new is (next, does, _, life) = grind (is, does)
+over (nothing ∷ later) old new is (next, does, _, life) = grind (over later next new (grind (is, does)) life)
+
+in_order : (life : List Done) (old new : Outgoing) → Life life old new
+    → (old.phase ≡ Fresh → InOrder false (pieces life)) × (old.phase ≡ Open → InOrder true (pieces life))
+unfolding Life pieces InOrder
+in_order [] old new life = grind
+in_order (opened ∷ later) old new (next, does, _, life) = grind (does, in_order later next new life)
+in_order (added message ∷ later) old new (next, does, _, life) = grind (does, in_order later next new life)
+in_order (sent bytes ∷ later) old new (next, does, _, life) = grind (does, in_order later next new life)
+in_order (ended is_fine Already ∷ later) old new (next, does, _, life) = grind (does)
+in_order (ended is_fine Alone ∷ later) old new (next, does, _, life) = grind (does, over later next new does.0 life)
+in_order (ended is_fine After ∷ later) old new (next, does, _, life) = grind (does, over later next new does.0 life)
+in_order (ended is_fine Cut ∷ later) old new (next, does, _, life) = grind (does, over later next new does.0 life)
+in_order (nothing ∷ later) old new (next, does, _, life) = grind (does, in_order later next new life)
+
+pub keeps_order : KeepsOrder
+keeps_order old new life begins lives = grind (in_order life old new lives, begins)
+
+has_end : (life : List Done) (old new : Outgoing) → (old.phase ≡ Over → ⊥) → Life life old new → new.phase ≡ Over
+    → HasEnd (pieces life)
+unfolding Life pieces HasEnd
+has_end [] old new isnt life is = grind (isnt, life, is)
+has_end (opened ∷ later) old new isnt (next, does, _, life) is = has_end later next new (grind (does)) life is
+has_end (added message ∷ later) old new isnt (next, does, _, life) is = has_end later next new (grind (does)) life is
+has_end (sent bytes ∷ later) old new isnt (next, does, _, life) is = has_end later next new (grind (does)) life is
+has_end (ended is_fine Already ∷ later) old new isnt (next, does, _, life) is = grind (does, isnt)
+has_end (ended is_fine Alone ∷ later) old new isnt (next, does, _, life) is = grind
+has_end (ended is_fine After ∷ later) old new isnt (next, does, _, life) is = grind
+has_end (ended is_fine Cut ∷ later) old new isnt (next, does, _, life) is = grind
+has_end (nothing ∷ later) old new isnt (next, does, _, life) is = has_end later next new (grind (does, isnt)) life is
+
+pub ends_once : EndsOnce
+ends_once old new life begins lives is = has_end life old new (grind (begins)) lives is
+
+-- ---- Whole messages
+
+-- After the end no message is taken either.
+none_after : (life : List Done) (old new : Outgoing) → old.phase ≡ Over → Life life old new → messages life ≡ []
+unfolding Life messages
+none_after [] old new is life = grind
+none_after (opened ∷ later) old new is (next, does, _, life) = grind (is, does)
+none_after (added message ∷ later) old new is (next, does, _, life) = grind (is, does)
+none_after (sent bytes ∷ later) old new is (next, does, _, life) = grind (is, does)
+none_after (ended is_fine end ∷ later) old new is (next, does, _, life) = none_after later next new does.0 life
+none_after (nothing ∷ later) old new is (next, does, _, life) = none_after later next new (grind (is, does)) life
+
+abbrev HasStatus : Bool → List Piece → Type 0
+HasStatus is_fine all = EndsWith (status is_fine) all ⊎ EndsWith (head_and_status is_fine) all
+
+-- What is left of a message is sent, and then these messages. All of them, if all went well.
+abbrev Goes : Bool → List Done → Outgoing → Type 0
+Goes is_fine life old =
+    (got lost : List (List ℕ)) × (messages life ≡ got ++ lost) × (body (pieces life) ≡ left old ++ frames got)
+    × (is_fine ≡ true → lost ≡ [])
+
+-- Or the message, of which nothing was sent yet, is dropped, and so are those after it.
+abbrev Stops : Bool → List Done → Outgoing → Type 0
+Stops is_fine life old = (is_fine ≡ false) × (body (pieces life) ≡ []) × (old.sent ≡ 0)
+
+abbrev Wholly : Bool → List Done → Outgoing → Type 0
+Wholly is_fine life old = Goes is_fine life old ⊎ Stops is_fine life old
+
+after_add : (is_fine : Bool) (message : List ℕ) (later : List Done) (old next : Outgoing) → Does (added message) old next
+    → Wholly is_fine later next → Wholly is_fine (added message ∷ later) old
+unfolding messages pieces frames body
+after_add is_fine message later old next does (inl (got, lost, are, sends, all)) =
+    inl (message ∷ got, lost, grind (are), grind (lists, sends, does), all)
+after_add is_fine message later old next does (inr (isnt, sends, zero)) =
+    inl ([], messages (added message ∷ later), grind, grind (lists, sends, does), grind (isnt))
+
+after_send : (is_fine : Bool) (bytes : List ℕ) (later : List Done) (old next : Outgoing) → Does (sent bytes) old next
+    → Wholly is_fine later next → Wholly is_fine (sent bytes ∷ later) old
+unfolding messages pieces body
+after_send is_fine bytes later old next does (inl (got, lost, are, sends, all)) =
+    let rest : left next ≡ drop (length bytes) (left old) = grind (does, drop-drop) in
+    let joined : left old ≡ bytes ++ left next = grind only (does.1, rest, take-append-drop (length bytes) (left old)) in
+    inl (got, lost, grind (are), grind only (sends, joined, append_assoc), all)
+after_send is_fine bytes later old next does (inr (isnt, sends, zero)) =
+    let none : bytes ≡ [] = grind (lists, does, zero) in
+    inr (isnt, grind (none, sends), grind (does, zero))
+
+unchanged : (is_fine : Bool) (done : Done) (later : List Done) (old next : Outgoing) → messages (done ∷ later) ≡ messages later
+    → body (pieces (done ∷ later)) ≡ body (pieces later) → (next.bytes ≡ old.bytes) × (next.sent ≡ old.sent)
+    → Wholly is_fine later next → Wholly is_fine (done ∷ later) old
+unchanged is_fine done later old next same_messages same_body same (inl (got, lost, are, sends, all)) =
+    inl (got, lost, grind only (are, same_messages), grind only (sends, same_body, same), all)
+unchanged is_fine done later old next same_messages same_body same (inr (isnt, sends, zero)) =
+    inr (isnt, grind only (sends, same_body), grind only (zero, same))
+
+after_end : (later : List Done) (old next : Outgoing) → pieces later ≡ [] → messages later ≡ []
+    → Does (ended false After) old next → Wholly false (ended false After ∷ later) old
+unfolding pieces body messages frames
+after_end later old next quiet gone (_, _, _, (_, inl none)) = inl ([], [], grind (gone), grind (quiet, none), λ _. refl)
+after_end later old next quiet gone (_, _, _, (_, inr (_, zero))) = inr (refl, grind (quiet), zero)
+
+wholly : (is_fine : Bool) (life : List Done) (old new : Outgoing) → Sound old → Life life old new
+    → HasStatus is_fine (pieces life) → Wholly is_fine life old
+unfolding Life pieces body messages EndsWith frames
+wholly is_fine [] old new sound life has = grind (has)
+wholly is_fine (opened ∷ later) old new sound (next, does, good, life) has =
+    unchanged is_fine opened later old next grind grind (grind (does)) (wholly is_fine later next new good life (grind (has)))
+wholly is_fine (added message ∷ later) old new sound (next, does, good, life) has =
+    after_add is_fine message later old next does (wholly is_fine later next new good life (grind (has)))
+wholly is_fine (sent bytes ∷ later) old new sound (next, does, good, life) has =
+    after_send is_fine bytes later old next does (wholly is_fine later next new good life (grind (has)))
+wholly is_fine (nothing ∷ later) old new sound (next, does, good, life) has =
+    unchanged is_fine nothing later old next grind grind (grind (does)) (wholly is_fine later next new good life (grind (has)))
+wholly is_fine (ended fine Already ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly is_fine (ended fine Cut ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly true (ended true Alone ∷ later) old new sound (next, does, good, life) has =
+    let gone = none_after later next new does.0 life in let quiet = over later next new does.0 life in
+    inl ([], [], grind (gone), grind (quiet, does), λ _. refl)
+wholly false (ended false Alone ∷ later) old new sound (next, does, good, life) has =
+    let quiet = over later next new does.0 life in inr (refl, grind (quiet), grind (does, sound))
+wholly true (ended false Alone ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly false (ended true Alone ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly true (ended false After ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly false (ended true After ∷ later) old new sound (next, does, good, life) has =
+    grind (over later next new does.0 life, has)
+wholly true (ended true After ∷ later) old new sound (next, does, good, life) has =
+    let gone = none_after later next new does.0 life in let quiet = over later next new does.0 life in
+    inl ([], [], grind (gone), grind (quiet, does), λ _. refl)
+wholly false (ended false After ∷ later) old new sound (next, does, good, life) has =
+    after_end later old next (over later next new does.0 life).0 (none_after later next new does.0 life) does
+
+pub fine_means_all : FineMeansAll
+unfolding frames
+fine_means_all old new life begins lives has = all_sent (wholly true life old new (grind (begins)) lives has)
+  where
+    all_sent : Wholly true life old → body (pieces life) ≡ frames (messages life)
+    all_sent (inl (got, lost, are, sends, all)) = grind (lists, are, sends, all refl, begins, append-nil)
+    all_sent (inr (isnt, _, _)) = grind (isnt)
+
+pub status_after_whole : StatusAfterWhole
+unfolding frames
+status_after_whole old new life is_fine begins lives has = whole (wholly is_fine life old new (grind (begins)) lives (inl has))
+  where
+    whole : Wholly is_fine life old → (got lost : List (List ℕ)) × (messages life ≡ got ++ lost) × (body (pieces life) ≡ frames got)
+    whole (inl (got, lost, are, sends, _)) = (got, lost, are, grind (lists, sends, begins))
+    whole (inr (_, sends, _)) = ([], messages life, grind, sends)

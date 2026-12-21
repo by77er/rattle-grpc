@@ -1,6 +1,7 @@
 //! What a response sends, and in which order: its head, whole messages, and one status at the end.
 
 ghost { from Rattle.grpc_core.specs.Replies use Adds, Finishes, Opens, Sends, left };
+ghost { from Rattle.grpc_core.types use Fresh, Open, Over };
 ghost { from native.List use length };
 
 use std::vec::Vec;

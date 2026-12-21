@@ -1,0 +1,32 @@
+-- `grpc-timeout`: `TimeoutValue TimeoutUnit`, where the value has at most eight digits.
+from Rattle.grpc_core.types use timeout-Timeout as Timeout
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, take
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+unfoldable pub digits : (so_far : ℕ) → List ℕ → Option ℕ
+digits so_far [] = Some so_far
+digits so_far (digit ∷ later) =
+    cond (ltb digit 48) None (cond (ltb 57 digit) None (digits (so_far * 10 + (digit - 48)) later))
+
+abbrev pub is_number : List ℕ → Option ℕ
+is_number text = cond (eqb (length text) 0) None (cond (ltb 8 (length text)) None (digits 0 text))
+
+-- What a unit is, in billionths of a second.
+abbrev pub unit : ℕ → Option ℕ
+unit letter =
+    cond (eqb letter 72) (Some 3600000000000) (cond (eqb letter 77) (Some 60000000000) (cond (eqb letter 83) (Some 1000000000)
+      (cond (eqb letter 109) (Some 1000000) (cond (eqb letter 117) (Some 1000) (cond (eqb letter 110) (Some 1) None)))))
+
+abbrev pub in_all : Timeout → ℕ
+in_all time = time.seconds * 1000000000 + time.nanoseconds
+
+abbrev pub Is : Option ℕ → Option ℕ → Option Timeout → Type 0
+Is (Some value) (Some each) (Some time) = (in_all time ≡ value * each) × (time.nanoseconds < 1000000000)
+Is (Some _) (Some _) None = ⊥
+Is _ _ found = found ≡ None
+
+abbrev pub IsTime : List ℕ → Option Timeout → Type 0
+IsTime text found = Is (is_number (take (length text - 1) text)) (unit (get_or text (length text - 1) 0)) found

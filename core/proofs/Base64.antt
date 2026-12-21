@@ -1,0 +1,91 @@
+-- `decoded` undoes `encoded`.
+from Rattle.grpc_core.crate.proofs.Rules use lists
+from Rattle.grpc_core.specs.Base64 use AreBytes, BytesComeBack, before, both, checked, decoded, encoded, good, symbol, value
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.Bool use eqb, of_all_below
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl
+
+abbrev one : ℕ → Bool
+one number = eqb (value (symbol number)) number
+
+back : (number : ℕ) → number < 64 → value (symbol number) ≡ number
+back number small = grind only (of_all_below 64 one refl number small)
+
+first_byte : (a b : ℕ) → a < 256 → b < 16 → a / 4 * 4 + (a % 4 * 16 + b) / 16 ≡ a
+first_byte a b small little = omega (small, little)
+
+second_byte : (a b c : ℕ) → b < 256 → c < 4 → (a % 4 * 16 + b / 16) % 16 * 16 + (b % 16 * 4 + c) / 4 ≡ b
+second_byte a b c small little = omega (small, little)
+
+third_byte : (b c : ℕ) → c < 256 → (b % 16 * 4 + c / 64) % 4 * 64 + c % 64 ≡ c
+third_byte b c small = omega (small)
+
+pub bytes_come_back : BytesComeBack
+unfolding AreBytes encoded decoded
+bytes_come_back [] are = refl
+bytes_come_back (a ∷ []) (small, _) =
+    grind only (back (a / 4) omega, back (a % 4 * 16) omega, first_byte a 0 small omega)
+bytes_come_back (a ∷ b ∷ []) (small, (little, _)) =
+    grind only (back (a / 4) omega, back (a % 4 * 16 + b / 16) omega, back (b % 16 * 4) omega,
+      first_byte a (b / 16) small omega, second_byte a b 0 little omega)
+bytes_come_back (a ∷ b ∷ c ∷ later) (small, (little, (tiny, are))) =
+    grind only (back (a / 4) omega, back (a % 4 * 16 + b / 16) omega, back (b % 16 * 4 + c / 64) omega, back (c % 64) omega,
+      first_byte a (b / 16) small omega, second_byte a b (c / 64) little omega, third_byte b c tiny,
+      bytes_come_back later are)
+
+-- ---- The same by places in a list, as the code goes
+
+pub encoded_more : (bytes : List ℕ) → 3 ≤ length bytes → encoded bytes ≡
+    symbol (get_or bytes 0 0 / 4) ∷ symbol (get_or bytes 0 0 % 4 * 16 + get_or bytes 1 0 / 16)
+    ∷ symbol (get_or bytes 1 0 % 16 * 4 + get_or bytes 2 0 / 64) ∷ symbol (get_or bytes 2 0 % 64) ∷ encoded (drop 3 bytes)
+unfolding encoded
+encoded_more (a ∷ b ∷ c ∷ later) long = refl
+encoded_more (_ ∷ _ ∷ []) long = absurd (omega (long))
+encoded_more (_ ∷ []) long = absurd (omega (long))
+encoded_more [] long = absurd (omega (long))
+
+pub encoded_end : (bytes : List ℕ) → length bytes < 3 → encoded bytes ≡
+    cond (eqb (length bytes) 2)
+      [ symbol (get_or bytes 0 0 / 4), symbol (get_or bytes 0 0 % 4 * 16 + get_or bytes 1 0 / 16),
+        symbol (get_or bytes 1 0 % 16 * 4) ]
+      (cond (eqb (length bytes) 1) [ symbol (get_or bytes 0 0 / 4), symbol (get_or bytes 0 0 % 4 * 16) ] [])
+unfolding encoded
+encoded_end (a ∷ b ∷ c ∷ later) short = absurd (omega (short))
+encoded_end (_ ∷ _ ∷ []) short = refl
+encoded_end (_ ∷ []) short = refl
+encoded_end [] short = refl
+
+pub decoded_more : (text : List ℕ) → 4 ≤ length text → decoded text ≡
+    checked (both (good (get_or text 0 0)) (both (good (get_or text 1 0)) (both (good (get_or text 2 0)) (good (get_or text 3 0)))))
+      (before
+        [ value (get_or text 0 0) * 4 + value (get_or text 1 0) / 16,
+          value (get_or text 1 0) % 16 * 16 + value (get_or text 2 0) / 4,
+          value (get_or text 2 0) % 4 * 64 + value (get_or text 3 0) ]
+        (decoded (drop 4 text)))
+unfolding decoded
+decoded_more (a ∷ b ∷ c ∷ d ∷ later) long = refl
+decoded_more (_ ∷ _ ∷ _ ∷ []) long = absurd (omega (long))
+decoded_more (_ ∷ _ ∷ []) long = absurd (omega (long))
+decoded_more (_ ∷ []) long = absurd (omega (long))
+decoded_more [] long = absurd (omega (long))
+
+pub decoded_end : (text : List ℕ) → length text < 4 → decoded text ≡
+    cond (eqb (length text) 0) (Some []) (cond (eqb (length text) 1) None (cond (eqb (length text) 2)
+      (checked (both (good (get_or text 0 0)) (good (get_or text 1 0)))
+        (Some [ value (get_or text 0 0) * 4 + value (get_or text 1 0) / 16 ]))
+      (checked (both (good (get_or text 0 0)) (both (good (get_or text 1 0)) (good (get_or text 2 0))))
+        (Some [ value (get_or text 0 0) * 4 + value (get_or text 1 0) / 16,
+                value (get_or text 1 0) % 16 * 16 + value (get_or text 2 0) / 4 ]))))
+unfolding decoded
+decoded_end (a ∷ b ∷ c ∷ d ∷ later) short = absurd (omega (short))
+decoded_end (_ ∷ _ ∷ _ ∷ []) short = refl
+decoded_end (_ ∷ _ ∷ []) short = refl
+decoded_end (_ ∷ []) short = refl
+decoded_end [] short = refl
+
+pub before_twice : (first second : List ℕ) (later : Option (List ℕ)) → before first (before second later) ≡ before (first ++ second) later
+before_twice first second (Some later) = grind (append_assoc)
+before_twice first second None = refl

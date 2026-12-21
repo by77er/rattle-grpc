@@ -1,0 +1,30 @@
+-- `unescaped` undoes `escaped`.
+from Rattle.grpc_core.specs.Statuses use MessageComesBack, escaped, hex_digit, hex_value, stays, unescaped
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≡◌
+from native.Bool use eqb, of_all_below
+from native.List use get_or, length
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl
+
+-- Checked for each byte.
+abbrev one_byte : ℕ → Bool
+one_byte byte = cond (stays byte) (cond (eqb byte 37) (eqb 0 1) true)
+    (eqb (hex_value (hex_digit (byte / 16)) * 16 + hex_value (hex_digit (byte % 16))) byte)
+
+each_byte : (byte : ℕ) → byte < 256 → one_byte byte ≡ true
+each_byte byte small = of_all_below 256 one_byte refl byte small
+
+-- A byte that isn't `%` stays as it is, whatever comes after it.
+plain : (first : ℕ) (later : List ℕ) → eqb first 37 ≡ cond true (eqb 0 1) true → unescaped (first ∷ later) ≡ first ∷ unescaped later
+unfolding unescaped
+plain first [] is = grind (is)
+plain first (_ ∷ []) is = grind (is)
+plain first (_ ∷ _ ∷ _) is = grind (is)
+
+pub message_comes_back : MessageComesBack
+unfolding escaped unescaped
+message_comes_back [] small = grind
+message_comes_back (byte ∷ later) small =
+    grind (each_byte byte (small 0 grind), plain byte (escaped later),
+      message_comes_back later λ place inside. grind (small (place + 1) grind))
