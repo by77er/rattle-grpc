@@ -76,6 +76,16 @@ tests/protobuf/run.sh                              # the Protobuf crates against
 interop tests and what they need, from Maven Central; `WHEELS`, the wheels of `h2`, `hpack` and `hyperframe` from PyPI.
 `tests/interop/run.sh` says more. The servers listen on 127.0.0.1 only.
 
+## Versioning
+
+Releases follow [semantic versioning](https://semver.org): the version is in `MODULE.bazel`, and each release has a tag
+`vX.Y.Z` and a GitHub release. While the version is 0.x, a minor release (0.1 → 0.2) may break what uses it, and a patch
+release (0.1.0 → 0.1.1) only fixes. The public API is the public items of `@rattle_grpc//core:grpc_core`,
+`@rattle_grpc//server:rattle_grpc`, `@rattle_grpc//protobuf` and `@rattle_grpc//protobuf/well_known`, the contracts on
+those items, and the labels of those targets. A contract that asks more of its caller, or promises less, is a breaking
+change. Examples, tests and tools may change in any release. The macro `rattle_proto_library` in
+`@rattle_grpc//codegen:defs.bzl`, and the code that it generates, are part of it too.
+
 ## Credits and licence
 
 Apache-2.0, as Rattle. The `.proto` files in `tests/interop/proto/grpc/testing` are gRPC's, from

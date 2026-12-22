@@ -1,6 +1,6 @@
 """rattle-grpc: Protocol Buffers and gRPC, written and proved in Rattle."""
 
-module(name = "rattle_grpc")
+module(name = "rattle_grpc", version = "0.1.0")
 
 # A checkout of Rattle with its compiler built at build/rattle. Another place can be given with
 # --override_module=rattle=/path/to/rattle/rattle, or by a root module's own local_path_override.
@@ -12,29 +12,29 @@ local_path_override(
 
 # What the gRPC server is made of. The Protobuf crates don't need these.
 # Only the examples and tests use this runtime.
-bazel_dep(name = "rattle_async", dev_dependency = True)
+bazel_dep(name = "rattle_async", version = "0.1.0", dev_dependency = True)
 git_override(
     module_name = "rattle_async",
     remote = "https://github.com/by77er/rattle-async.git",
-    commit = "3ebf9f406b3d33a2352404e285a1f770fce8ad97",
+    commit = "bfcc4d7996ac7172c4ad74274b31e0018e0dab51",  # v0.1.0
 )
-bazel_dep(name = "rattle_h2")
+bazel_dep(name = "rattle_h2", version = "0.1.0")
 git_override(
     module_name = "rattle_h2",
     remote = "https://github.com/by77er/rattle-h2.git",
-    commit = "2a712963bc9ff05287ad19fc13c85995e41f7ad1",
+    commit = "7150e3eba610913a4cbff84553b7bdb83252307d",  # v0.1.0
 )
-bazel_dep(name = "rattle_transport")
+bazel_dep(name = "rattle_transport", version = "0.1.0")
 git_override(
     module_name = "rattle_transport",
     remote = "https://github.com/by77er/rattle-transport.git",
-    commit = "defe5589d9ad3d44cb751a6d877e367ecaa6b927",
+    commit = "ae14c39e2d4f3d3bde0e6ab04fcce929b25b9eb4",  # v0.1.0
 )
-bazel_dep(name = "rattle_service")
+bazel_dep(name = "rattle_service", version = "0.1.0")
 git_override(
     module_name = "rattle_service",
     remote = "https://github.com/by77er/rattle-service.git",
-    commit = "13d8ddbb924e3299cc3fb9790bf3c5f0ab6a3a0c",
+    commit = "f86928c4741c59a4b781b893d7dea9b27965756a",  # v0.1.0
 )
 
 # The Protobuf compiler, from its project's release.
