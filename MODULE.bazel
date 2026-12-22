@@ -22,7 +22,7 @@ bazel_dep(name = "rattle_h2")
 git_override(
     module_name = "rattle_h2",
     remote = "https://github.com/by77er/rattle-h2.git",
-    commit = "b04ee5b259ebb49ca14e18cb52c57dbb505604c9",
+    commit = "2a712963bc9ff05287ad19fc13c85995e41f7ad1",
 )
 bazel_dep(name = "rattle_transport")
 git_override(
