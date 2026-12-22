@@ -9,9 +9,11 @@ use grpc_core::status::Code;
 use grpc_core::{head, timeout};
 use rattle_h2::{Body, Request, Response};
 use rattle_service::{Clock, Service};
-use std::future::poll_fn;
+use std::boxed::Box;
+use std::future::{Future, poll_fn};
 use std::string::String;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 /// What one call may use.
@@ -22,12 +24,16 @@ pub struct Limits {
     /// The longest time that a call may take, if the client allows more. It also frees calls whose client no longer
     /// reads the replies.
     pub time: Duration,
+    /// How long a handler may wait for the client's next message, if there is a limit. When it is over, the call ends
+    /// with `DeadlineExceeded`. It is noticed between once and twice this time after the last message. A handler that
+    /// is slow to read isn't counted, only a client that is slow to send.
+    pub between: Option<Duration>,
 }
 
 impl Limits {
-    /// Messages of 4 MiB, and an hour.
+    /// Messages of 4 MiB, and an hour, however long between messages.
     pub const fn new() -> Limits {
-        Limits { message: 4 * 1024 * 1024, time: Duration::from_secs(3600) }
+        Limits { message: 4 * 1024 * 1024, time: Duration::from_secs(3600), between: None }
     }
 }
 
@@ -68,6 +74,29 @@ where
     C: Clock + Sync,
     requires { (call : _) → S-Service.accepts service.now call }
 {
+    answer_with(service, clock, limits, poll_fn(|_| Poll::<()>::Pending), request, body, response).await
+}
+
+/// `answer`, which also ends the call with `Unavailable` when `stop` ends, such as `rattle_h2::Stop::stopped`. That tells
+/// a client to try again later, and lets a call that would go on for ever, such as a stream of uploads, end when the
+/// server stops.
+#[partial]
+#[unconfined]
+pub async fn answer_with<S, C, X>(
+    service: &S,
+    clock: &C,
+    limits: Limits,
+    stop: X,
+    request: Request,
+    body: Body,
+    response: Response,
+) where
+    S: Service<Arc<Call>, Response = ()> + Sync,
+    S::Error: Into<Status>,
+    C: Clock + Sync,
+    X: Future<Output = ()> + Drop + Send,
+    requires { (call : _) → S-Service.accepts service.now call }
+{
     let is_post = request.get(b":method") == Some(b"POST");
     if !is_post || !head::is_grpc(request.get(b"content-type").unwrap_or(b"")) {
         let status: &[u8] = if is_post { b"415" } else { b"405" };
@@ -84,7 +113,7 @@ where
         }
     };
     let call = Arc::new(Call::new(path, Metadata::of(&request.fields), time, exchange));
-    let handler = run(service, call.clone());
+    let handler = first(run(service, call.clone()), watch(&call, clock, limits.between), stopping(stop));
     let ended = Until::new(handler, poll_fn(|context| call.poll_canceled(context)), clock.sleep(time)).await;
     call.finish(match ended {
         Ended::Done(Ok(())) => Status::new(Code::Fine, ""),
@@ -92,6 +121,52 @@ where
         Ended::Canceled => Status::new(Code::Cancelled, "the call was cancelled"),
         Ended::Late => Status::new(Code::DeadlineExceeded, "the call's time is over"),
     });
+}
+
+/// What the first of three futures to end gives.
+#[partial]
+#[unconfined]
+async fn first<R: Drop, A, B, D>(a: A, b: B, d: D) -> R
+where
+    A: Future<Output = R> + Drop,
+    B: Future<Output = R> + Drop,
+    D: Future<Output = R> + Drop,
+{
+    let (mut a, mut b, mut d) = (Box::pin(a), Box::pin(b), Box::pin(d));
+    poll_fn(move |context| {
+        if let Poll::Ready(output) = a.as_mut().poll(context) {
+            return Poll::Ready(output);
+        }
+        if let Poll::Ready(output) = b.as_mut().poll(context) {
+            return Poll::Ready(output);
+        }
+        d.as_mut().poll(context)
+    })
+    .await
+}
+
+/// Ends with an error once the handler has waited for the client's next message for `between`, and never without one.
+#[partial]
+#[unconfined]
+async fn watch<C: Clock>(call: &Call, clock: &C, between: Option<Duration>) -> Result<(), Status> {
+    let Some(between) = between else {
+        return poll_fn(|_| Poll::<Result<(), Status>>::Pending).await;
+    };
+    loop {
+        let before = call.waiting();
+        clock.sleep(between).await;
+        if let Some(count) = before && call.waiting() == Some(count) {
+            return Err(Status::new(Code::DeadlineExceeded, "no message came in time"));
+        }
+    }
+}
+
+/// Ends with an error once `stop` ends.
+#[partial]
+#[unconfined]
+async fn stopping<X: Future<Output = ()> + Drop>(stop: X) -> Result<(), Status> {
+    stop.await;
+    Err(Status::new(Code::Unavailable, "the server is stopping"))
 }
 
 #[partial]

@@ -44,6 +44,8 @@ stream per call. `grpc_core` also has the rules for a client's side of a call, a
 | The time of a call | `Limits::time`, an hour at first, or less if the client says so. It also frees a call whose client doesn't read. |
 | Replies that wait | One message for each call, and 64 KiB in the connection |
 | Requests that wait | One message for each call, and what HTTP/2's window lets in |
+| Time between the client's messages | `Limits::between`, none at first. Once a handler has waited that long for the next message, the call ends with `DeadlineExceeded`, between once and twice the time after the last one. Tested: `quiet` in `tests/streams.py`, which fails without it. |
+| A server that stops | With `answer_with` and a stop future, such as `rattle_h2::Stop::stopped`, a call under way ends with `Unavailable`, and the connection sends a GOAWAY. Tested: `stopped` in `tests/streams.py` sends the greeter SIGTERM, and checks the status and that it exits by itself. It fails when the stop future is ignored. |
 
 ## What isn't proved, and why
 

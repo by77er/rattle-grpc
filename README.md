@@ -56,7 +56,8 @@ let greeting = greeter.greet(&name).await?;
 ```
 
 [`examples/greeter`](examples/greeter/src/main.rt) is a whole server, with an authorization layer and a limit on calls at once,
-on [rattle-async](https://github.com/by77er/rattle-async). `tests/interop/client` is a whole client.
+on [rattle-async](https://github.com/by77er/rattle-async). It ends a stream of requests that goes quiet (`Limits::between`),
+and stops in good order on SIGTERM: `answer_with` ends the calls under way with `Unavailable` when `Stop::stopped` does. `tests/interop/client` is a whole client.
 
 ## Build and test
 

@@ -8,6 +8,7 @@ use protobuf::service::{self, Closed, Refusal};
 use std::future::{Future, poll_fn};
 use std::string::String;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use std::vec::Vec;
@@ -19,11 +20,24 @@ pub struct Call {
     metadata: Metadata,
     time: Duration,
     exchange: Mutex<Exchange>,
+    /// How many messages the handler has been given.
+    received: AtomicU64,
+    /// Whether the handler is waiting for the next message, and whether the client has sent its last.
+    is_waiting: AtomicBool,
+    is_read: AtomicBool,
 }
 
 impl Call {
     pub(crate) fn new(path: String, metadata: Metadata, time: Duration, exchange: Exchange) -> Call {
-        Call { path, metadata, time, exchange: Mutex::new(exchange) }
+        Call {
+            path,
+            metadata,
+            time,
+            exchange: Mutex::new(exchange),
+            received: AtomicU64::new(0),
+            is_waiting: AtomicBool::new(false),
+            is_read: AtomicBool::new(false),
+        }
     }
 
     /// The service's name and the method's: `/package.Service/Method`.
@@ -69,6 +83,17 @@ impl Call {
         poll_fn(move |context| self.exchange.lock().poll_flush(context)).await
     }
 
+    /// If the handler is waiting for the client's next message, how many it has had.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn waiting(&self) -> Option<u64> {
+        if self.is_waiting.load(Ordering::Relaxed) && !self.is_read.load(Ordering::Relaxed) {
+            Some(self.received.load(Ordering::Relaxed))
+        } else {
+            None
+        }
+    }
+
     #[partial]
     #[unconfined]
     pub(crate) fn finish(&self, status: Status) {
@@ -80,7 +105,21 @@ impl service::Call for Call {
     #[partial]
     #[unconfined]
     fn receive(&self) -> impl Future<Output = Result<Option<Vec<u8>>, Closed>> + Drop + Send {
-        poll_fn(move |context| self.exchange.lock().poll_receive(context))
+        poll_fn(move |context| {
+            let polled = self.exchange.lock().poll_receive(context);
+            match &polled {
+                Poll::Pending => self.is_waiting.store(true, Ordering::Relaxed),
+                Poll::Ready(Ok(Some(_))) => {
+                    self.is_waiting.store(false, Ordering::Relaxed);
+                    self.received.fetch_add(1, Ordering::Relaxed);
+                }
+                Poll::Ready(_) => {
+                    self.is_waiting.store(false, Ordering::Relaxed);
+                    self.is_read.store(true, Ordering::Relaxed);
+                }
+            }
+            polled
+        })
     }
 
     /// If it is dropped before it is ready, the message is still sent whole or not at all.

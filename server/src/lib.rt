@@ -18,7 +18,7 @@ mod outflow;
 mod status;
 mod until;
 
-pub use answer::{Limits, answer};
+pub use answer::{Limits, answer, answer_with};
 pub use call::Call;
 pub use grpc_core::status::Code;
 pub use metadata::Metadata;

@@ -1,5 +1,5 @@
 //! A gRPC server that greets, on 127.0.0.1 at port 7010. Each call needs the metadata `token: secret`, and 100 calls run
-//! at once at most.
+//! at once at most. A stream of names may be quiet for two seconds. SIGTERM or SIGINT stops it in good order.
 
 #![targets("x86_64-linux")]
 
@@ -8,8 +8,9 @@ use protobuf::message::Message;
 use protobuf::service::{Replies, Requests};
 use rattle_async::net::TcpStream;
 use rattle_async::{Handle, Runtime};
-use rattle_grpc::{Call, Code, Limits, Status, answer};
-use rattle_h2::{Body, Request, Response, Server, Transport};
+use rattle_grpc::{Call, Code, Limits, Status, answer_with};
+use rattle_async::time::timeout;
+use rattle_h2::{Body, Request, Response, Server, Stop, Transport};
 use rattle_service::{
     Authorize, AuthorizeLayer, Check, Clock, Concurrency, ConcurrencyLayer, Layer, Service, Slots, Stack,
 };
@@ -120,40 +121,61 @@ impl Transport for Socket {
 
 #[partial]
 #[unconfined]
-async fn one_call(clock: Sleeper, greeter: Arc<Served>, request: Request, body: Body, response: Response) {
-    answer(&*greeter, &clock, Limits::new(), request, body, response).await;
+async fn one_call(clock: Sleeper, stop: Stop, greeter: Arc<Served>, request: Request, body: Body, response: Response) {
+    let limits = Limits { between: Some(Duration::from_secs(2)), ..Limits::new() };
+    answer_with(&*greeter, &clock, limits, stop.stopped(), request, body, response).await;
 }
 
 #[partial]
 #[unconfined]
-async fn talk(handle: Handle, greeter: Arc<Served>, stream: TcpStream) {
-    let mut server = Server::new(Socket(stream));
+async fn talk(handle: Handle, stop: Stop, greeter: Arc<Served>, stream: TcpStream) {
+    let mut server = Server::new(Socket(stream)).stop_with(&stop);
     while let Some(Ok((request, body, response))) = server.accept().await {
-        let _task = handle.spawn(one_call(Sleeper(handle.clone()), greeter.clone(), request, body, response));
+        let _task = handle.spawn(one_call(Sleeper(handle.clone()), stop.clone(), greeter.clone(), request, body, response));
     }
 }
 
 #[partial]
 #[unconfined]
-async fn serve(handle: Handle) -> io::Result<()> {
+async fn serve(handle: Handle, stop: Stop) -> io::Result<()> {
     let mut listener = handle.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, 7010)))?;
     let greeter = Arc::new(build());
     println!("listening on 127.0.0.1:7010");
     loop {
         let (stream, _address) = listener.accept().await?;
-        let _task = handle.spawn(talk(handle.clone(), greeter.clone(), stream));
+        let _task = handle.spawn(talk(handle.clone(), stop.clone(), greeter.clone(), stream));
     }
 }
 
 #[partial]
 #[unconfined]
 fn main() {
+    // First, before any thread starts: from now on SIGTERM and SIGINT come to a task, not to the process.
+    let Ok(requests) = rattle_async::signal::stop_requests() else {
+        println!("can't take the stop signals");
+        return;
+    };
     let Ok(runtime) = Runtime::new(4) else {
         println!("can't start the runtime");
         return;
     };
     let handle = runtime.handle().clone();
-    if let Ok(Err(error)) = runtime.run(serve(handle)) {
-        println!("{error}");
-    }
+    let stop = Stop::new();
+    let serving = handle.spawn(serve(handle.clone(), stop.clone()));
+    let (signals, watched) = (handle.clone(), stop.clone());
+    let watching = handle.spawn(async move {
+        if let Ok(mut stream) = signals.signals(requests) {
+            watched.stop_when(stream.next()).await;
+        }
+    });
+    // Once stopped, it waits up to ten seconds for the connections to end, and then exits.
+    let _ = runtime.run(async move {
+        stop.stopped().await;
+        match timeout(&handle, Duration::from_secs(10), stop.done()).await {
+            Ok(()) => println!("stopped"),
+            Err(_) => println!("stopped, though some connections were still there"),
+        }
+        drop(serving);
+        drop(watching);
+    });
 }

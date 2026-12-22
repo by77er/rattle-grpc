@@ -16,13 +16,13 @@ bazel_dep(name = "rattle_async", dev_dependency = True)
 git_override(
     module_name = "rattle_async",
     remote = "https://github.com/by77er/rattle-async.git",
-    commit = "a91e79102e41bffc6fee86b86f174dd1dff606d7",
+    commit = "3ebf9f406b3d33a2352404e285a1f770fce8ad97",
 )
 bazel_dep(name = "rattle_h2")
 git_override(
     module_name = "rattle_h2",
     remote = "https://github.com/by77er/rattle-h2.git",
-    commit = "7d7d4e40c80bade67031f1463137db603ae1c4cd",
+    commit = "b04ee5b259ebb49ca14e18cb52c57dbb505604c9",
 )
 bazel_dep(name = "rattle_transport")
 git_override(
