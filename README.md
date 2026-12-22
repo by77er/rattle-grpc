@@ -15,6 +15,8 @@ exactly one status, the one that gRPC's rules give for what came, and reading it
 **This is a research project.** It is unofficial, and not affiliated with or endorsed by Anthropic. It is built on Rattle, a
 research preview with known holes, and isn't meant for production.
 
+**Documentation:** [`rattle_grpc`](https://by77er.github.io/rattle-doc/rattle_grpc/0.1.0/rattle_grpc/) · [`grpc_core`](https://by77er.github.io/rattle-doc/rattle_grpc/0.1.0/grpc_core/) · [`protobuf`](https://by77er.github.io/rattle-doc/rattle_grpc/0.1.0/protobuf/), made by [rattle-doc](https://github.com/by77er/rattle-doc): each item's contract and whether it is proved.
+
 ## An example
 
 From `greeter.proto`:
