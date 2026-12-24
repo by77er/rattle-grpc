@@ -1,0 +1,6 @@
+[workspace]
+members = ["core", "protobuf", "server"]
+
+# rattle_h2 moves a connection's bytes, so it does IO.
+[grants]
+rattle_h2 = ["io"]

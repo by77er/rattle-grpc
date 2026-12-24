@@ -88,6 +88,9 @@ those items, and the labels of those targets. A contract that asks more of its c
 change. Examples, tests and tools may change in any release. The macro `rattle_proto_library` in
 `@rattle_grpc//codegen:defs.bzl`, and the code that it generates, are part of it too.
 
+The `rat.toml` files are for [rat](https://github.com/querygraph/rat), a package manager for Rattle. A release changes the
+version there too.
+
 ## Credits and licence
 
 Apache-2.0, as Rattle. The `.proto` files in `tests/interop/proto/grpc/testing` are gRPC's, from

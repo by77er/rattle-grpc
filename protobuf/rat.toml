@@ -1,0 +1,6 @@
+[package]
+name = "protobuf"
+version = "0.1.0"
+description = "Reads and writes the wire format of Protocol Buffers (proto3)"
+license = "Apache-2.0"
+repository = "https://github.com/by77er/rattle-grpc"
