@@ -1,0 +1,6 @@
+[package]
+name = "grpc_core"
+version = "0.1.0"
+description = "The rules of gRPC over HTTP/2, for clients and servers, with no input or output"
+license = "Apache-2.0"
+repository = "https://github.com/by77er/rattle-grpc"

@@ -1,0 +1,12 @@
+[package]
+name = "rattle_grpc"
+version = "0.1.0"
+description = "gRPC, server and client, over rattle_h2"
+license = "Apache-2.0"
+repository = "https://github.com/by77er/rattle-grpc"
+
+[dependencies]
+grpc_core = "0.1.0"
+protobuf = "0.1.0"
+rattle_h2 = "0.1.0"
+rattle_service = "0.1.0"
