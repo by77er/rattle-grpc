@@ -220,6 +220,10 @@ async fn one_call(methods: Arc<Methods>, request: Request, body: Body, response:
 #[partial]
 #[unconfined]
 async fn talk(handle: Handle, methods: Arc<Methods>, stream: TcpStream) {
+    // Frames are small, and Linux would hold some back until the peer has confirmed the ones before.
+    if stream.get().set_nodelay(true).is_err() {
+        return;
+    }
     let mut server = Server::new(Socket(stream));
     while let Some(Ok((request, body, response))) = server.accept().await {
         let _task = handle.spawn(one_call(methods.clone(), request, body, response));

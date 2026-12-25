@@ -9,7 +9,6 @@ use protobuf::service::{Replies, Requests};
 use rattle_async::net::TcpStream;
 use rattle_async::{Handle, Runtime};
 use rattle_grpc::{Call, Code, Limits, Status, answer_with};
-use rattle_async::time::timeout;
 use rattle_h2::{Body, Request, Response, Server, Stop, Transport};
 use rattle_service::{
     Authorize, AuthorizeLayer, Check, Clock, Concurrency, ConcurrencyLayer, Layer, Service, Slots, Stack,
@@ -129,6 +128,10 @@ async fn one_call(clock: Sleeper, stop: Stop, greeter: Arc<Served>, request: Req
 #[partial]
 #[unconfined]
 async fn talk(handle: Handle, stop: Stop, greeter: Arc<Served>, stream: TcpStream) {
+    // Frames are small, and Linux would hold some back until the peer has confirmed the ones before.
+    if stream.get().set_nodelay(true).is_err() {
+        return;
+    }
     let mut server = Server::new(Socket(stream)).stop_with(&stop);
     while let Some(Ok((request, body, response))) = server.accept().await {
         let _task = handle.spawn(one_call(Sleeper(handle.clone()), stop.clone(), greeter.clone(), request, body, response));
@@ -171,7 +174,7 @@ fn main() {
     // Once stopped, it waits up to ten seconds for the connections to end, and then exits.
     let _ = runtime.run(async move {
         stop.stopped().await;
-        match timeout(&handle, Duration::from_secs(10), stop.done()).await {
+        match handle.timeout(Duration::from_secs(10), stop.done()).await {
             Ok(()) => println!("stopped"),
             Err(_) => println!("stopped, though some connections were still there"),
         }
